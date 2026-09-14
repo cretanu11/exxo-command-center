@@ -1,0 +1,11 @@
+node_modules/
+dist/
+work/data/*.sqlite
+work/data/*.sqlite-*
+work/data/uploads/
+outputs/
+.DS_Store
+*.log
+.env
+.env.*
+*.blend1

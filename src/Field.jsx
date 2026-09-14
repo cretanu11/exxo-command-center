@@ -1,0 +1,446 @@
+import React, { useEffect, useRef, useState } from "react";
+import * as I from "lucide-react";
+import Excavator from "./Excavator.jsx";
+import ArCam from "./ArCam.jsx";
+import LidarCut from "./LidarCut.jsx";
+import { speakRo } from "./speak.js";
+
+const checks = [
+  ["excavation", "Săpătură și strat suport"],
+  ["pipeLaid", "Pozare conductă"],
+  ["backfill", "Compactare învelire"],
+  ["photos", "Fotografii GPS"],
+];
+
+export default function Field({ live, reload, list, weather, go }) {
+  const [projectId, setProjectId] = useState("corbii"),
+    [assetId, setAssetId] = useState(null),
+    [topo, setTopo] = useState({ assets: [], hiddenWorkChecks: [] }),
+    [listening, setListening] = useState(false),
+    [said, setSaid] = useState(""),
+    [notice, setNotice] = useState(""),
+    [ocr, setOcr] = useState(""),
+    [mode, setMode] = useState(null);
+  const recRef = useRef(null);
+  useEffect(() => {
+    fetch(`/api/topo?projectId=${projectId}`)
+      .then((r) => r.json())
+      .then((d) => {
+        setTopo(d);
+        if (!assetId && d.assets?.[0]) setAssetId(d.assets[0].id);
+      })
+      .catch(() => {});
+    const flush = async () => {
+      const q = JSON.parse(localStorage.getItem("exxo-field-queue") || "[]");
+      if (!q.length || !navigator.onLine) return;
+      localStorage.setItem("exxo-field-queue", "[]");
+      for (const op of q) {
+        if (op.type === "hidden")
+          await fetch("/api/topo/hidden-work", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(op.body),
+          }).catch(() => {});
+      }
+    };
+    addEventListener("online", flush);
+    flush();
+    return () => removeEventListener("online", flush);
+  }, [projectId]);
+  const assets = topo.assets || [];
+  const asset = assets.find((item) => item.id === Number(assetId)) || assets[0];
+  const hidden = (topo.hiddenWorkChecks || []).find(
+    (item) => item.asset_code === asset?.code,
+  ) || { excavation: 0, pipe_laid: 0, backfill: 0, photos: 0 };
+  const values = {
+    excavation: !!hidden.excavation,
+    pipeLaid: !!hidden.pipe_laid,
+    backfill: !!hidden.backfill,
+    photos: !!hidden.photos,
+  };
+  const ready = checks.every(([key]) => values[key]);
+  async function toggle(key) {
+    if (!asset) return;
+    const next = { ...values, [key]: !values[key] };
+    const body = {
+      projectId,
+      assetCode: asset.code,
+      excavation: next.excavation,
+      pipeLaid: next.pipeLaid,
+      backfill: next.backfill,
+      photos: next.photos,
+    };
+    try {
+      const r = await fetch("/api/topo/hidden-work", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw Error();
+      setTopo(await r.json());
+      reload?.();
+    } catch {
+      const q = JSON.parse(localStorage.getItem("exxo-field-queue") || "[]");
+      q.push({ type: "hidden", body });
+      localStorage.setItem("exxo-field-queue", JSON.stringify(q));
+      setNotice("Salvat offline. Se trimite când revine semnalul.");
+    }
+  }
+  async function photo(e) {
+    const files = [...(e.target.files || [])];
+    if (!files.length || !asset) return;
+    const body = new FormData();
+    body.append("projectId", projectId);
+    body.append("entityType", "asset");
+    body.append("entityId", String(asset.id));
+    body.append("assetCode", asset.code);
+    body.append("kind", "photo");
+    body.append("caption", asset.code + " teren");
+    for (const file of files) body.append("files", file);
+    await fetch("/api/attachments", { method: "POST", body });
+    if (!values.photos) await toggle("photos");
+    else {
+      const r = await fetch(`/api/topo?projectId=${projectId}`);
+      setTopo(await r.json());
+    }
+    setNotice("Poză salvată.");
+    e.target.value = "";
+  }
+  async function recordStart() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const body = new FormData();
+        body.append("projectId", projectId);
+        body.append("file", blob, "voce.webm");
+        const parsed = await fetch("/api/voice/transcribe", {
+          method: "POST",
+          body,
+        }).then((r) => r.json());
+        setSaid(parsed.text || parsed.summary || "");
+        if (parsed.speak) speakRo(parsed.speak);
+        setNotice(
+          parsed.speak ||
+            (parsed.whisper
+              ? parsed.summary
+              : "Audio salvat. Ține apăsat cât vorbești. Whisper local lipsește."),
+        );
+        if (parsed.assetCode) {
+          const hit = assets.find((a) => a.code === parsed.assetCode);
+          if (hit) setAssetId(hit.id);
+        }
+      };
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch {
+      setNotice("Microfonul nu e disponibil.");
+    }
+  }
+  function recordStop() {
+    recRef.current?.stop();
+    recRef.current = null;
+    setListening(false);
+  }
+  async function recordFallback() {
+    await recordStart();
+  }
+  function listen() {
+    const Rec =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      recordFallback();
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = "ro-RO";
+    rec.interimResults = false;
+    rec.onstart = () => setListening(true);
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.onresult = async (event) => {
+      const text = event.results[0][0].transcript;
+      setSaid(text);
+      const parsed = await fetch("/api/voice/parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, projectId }),
+      }).then((r) => r.json());
+      if (parsed.assetCode) {
+        const hit = assets.find((a) => a.code === parsed.assetCode);
+        if (hit) setAssetId(hit.id);
+      }
+      if (parsed.speak) speakRo(parsed.speak);
+      setNotice(parsed.speak || parsed.summary || text);
+    };
+    rec.start();
+  }
+  const publicUrl = asset
+    ? `${location.origin}/p/${projectId}/${encodeURIComponent(asset.code)}`
+    : "";
+  async function shareSheet() {
+    if (!publicUrl) return;
+    try {
+      if (navigator.share)
+        await navigator.share({
+          title: `EXXO · ${asset.code}`,
+          url: publicUrl,
+        });
+      else {
+        await navigator.clipboard.writeText(publicUrl);
+        setNotice("Link copiat.");
+      }
+    } catch {
+      await navigator.clipboard?.writeText(publicUrl);
+      setNotice("Link copiat: " + publicUrl);
+    }
+  }
+  if (!asset)
+    return (
+      <div className="fieldPage">
+        <p>Nu există cămine importate pe acest proiect.</p>
+      </div>
+    );
+  if (mode === "excavator")
+    return (
+      <Excavator
+        assets={assets}
+        segments={topo.segments || []}
+        onClose={() => setMode(null)}
+      />
+    );
+  if (mode === "ar")
+    return (
+      <ArCam
+        assets={assets}
+        segments={topo.segments || []}
+        onClose={() => setMode(null)}
+      />
+    );
+  if (mode === "lidar")
+    return (
+      <LidarCut
+        asset={asset}
+        projectId={projectId}
+        onClose={() => setMode(null)}
+        onSaved={(d) => {
+          if (d.assets) setTopo(d);
+          setMode(null);
+          setNotice("Tăietura e pe profilul longitudinal.");
+        }}
+      />
+    );
+  return (
+    <div className="fieldPage">
+      <div className="fieldTop">
+        <select
+          value={projectId}
+          onChange={(e) => {
+            setProjectId(e.target.value);
+            setAssetId(null);
+          }}
+        >
+          {(list || []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <span>{weather?.summary || "Meteo…"}</span>
+      </div>
+      <div className="fieldToys">
+        <button onClick={() => setMode("excavator")}>
+          <I.Gauge /> Excavator
+        </button>
+        <button onClick={() => setMode("ar")}>
+          <I.ScanLine /> Ax live
+        </button>
+        <button onClick={() => setMode("lidar")}>
+          <I.Aperture /> Tăietură
+        </button>
+        <button onClick={shareSheet}>
+          <I.Share2 /> Fișă
+        </button>
+      </div>
+      <div className="fieldHero">
+        <small>{asset.asset_type}</small>
+        <h1>{asset.code}</h1>
+        <p>
+          X {asset.x.toFixed(2)} · Y {asset.y.toFixed(2)}
+        </p>
+        <strong className={ready ? "ok" : "wait"}>
+          {ready ? "Poate fi astupat" : "Astupare blocată"}
+        </strong>
+      </div>
+      {(topo.duplicates || []).some((d) => d.code === asset.code) ? (
+        <p className="fieldNotice">
+          {asset.code} e duplicat. Alege explicit poziția nord/sud.
+        </p>
+      ) : null}
+      <select
+        className="fieldPick"
+        value={asset.id}
+        onChange={(e) => setAssetId(Number(e.target.value))}
+      >
+        {assets.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.code} · X {item.x.toFixed(1)} Y {item.y.toFixed(1)}
+          </option>
+        ))}
+      </select>
+      <div className="fieldChecks">
+        {checks.map(([key, label]) => (
+          <button
+            key={key}
+            className={values[key] ? "on" : ""}
+            onClick={() => toggle(key)}
+          >
+            {values[key] ? <I.CheckCircle2 /> : <I.Circle />}
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="fieldActions">
+        <label>
+          <I.Camera /> Poză
+          <input type="file" accept="image/*" capture="environment" hidden onChange={photo} />
+        </label>
+        <button
+          className={listening ? "live" : ""}
+          onPointerDown={() =>
+            window.SpeechRecognition || window.webkitSpeechRecognition
+              ? listen()
+              : recordStart()
+          }
+          onPointerUp={recordStop}
+        >
+          <I.Mic /> {listening ? "Ține apăsat…" : "Ține pentru voce"}
+        </button>
+        <a href={`/api/topo/assets/${asset.id}/qr.svg`} target="_blank" rel="noreferrer">
+          <I.QrCode /> QR
+        </a>
+        <a href={`/api/topo/assets/${asset.id}/pv.pdf`}>
+          <I.FileCheck2 /> PV
+        </a>
+      </div>
+      {said ? <p className="fieldSaid">„{said}”</p> : null}
+      {notice ? <p className="fieldNotice">{notice}</p> : null}
+      <div className="fieldMeta">
+        <span>
+          Capac: {asset.cover_elevation ?? "nespecificat"}
+        </span>
+        <span>
+          Radier: {asset.invert_elevation ?? "nespecificat"}
+        </span>
+        <span>Pantă: {asset.slope != null ? `${asset.slope.toFixed(2)}%` : "nedeterminată"}</span>
+      </div>
+      <div className="fieldSteps">
+        <span className={values.excavation ? "on" : ""}>1 Săpătură</span>
+        <span className={values.pipeLaid ? "on" : ""}>2 Pozare</span>
+        <span className={values.backfill ? "on" : ""}>3 Compactare</span>
+        <span className={values.photos ? "on" : ""}>4 Foto</span>
+        <span>5 PV/QR</span>
+      </div>
+      <a className="fieldGhost" href={`/api/reception/${asset.id}.zip`}>
+        Descarcă dosar recepție {asset.code}
+      </a>
+      <button
+        className="fieldGhost"
+        disabled={!ready}
+        onClick={async () => {
+          const r = await fetch(`/api/reception/${asset.id}/close`, {
+            method: "POST",
+          });
+          const d = await r.json();
+          if (!r.ok) return setNotice(d.error || "Recepția nu s-a închis.");
+          setTopo(d);
+          setNotice(`Recepție ${asset.code} închisă. Status: validat topo.`);
+          reload?.();
+        }}
+      >
+        {ready ? `Închide recepția ${asset.code}` : "Recepție blocată"}
+      </button>
+      <label>
+        OCR țeavă (text de pe marcaj)
+        <input
+          value={ocr}
+          onChange={(e) => setOcr(e.target.value)}
+          placeholder="PVC DN250 LOT A12"
+        />
+      </label>
+      <button
+        className="fieldGhost"
+        onClick={async () => {
+          const r = await fetch("/api/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId,
+              text: ocr,
+            }),
+          }).then((x) => x.json());
+          setNotice(
+            [r.dn, r.material, r.lot].filter(Boolean).join(" · ") ||
+              "Nu am citit DN/material/lot.",
+          );
+        }}
+      >
+        Salvează citirea țevii
+      </button>
+      <p>Semnătură PV</p>
+      <canvas
+        className="signPad"
+        width="560"
+        height="140"
+        onPointerDown={(e) => {
+          const ctx = e.currentTarget.getContext("2d");
+          ctx.strokeStyle = "#111";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          const r = e.currentTarget.getBoundingClientRect();
+          ctx.moveTo(e.clientX - r.left, e.clientY - r.top);
+          e.currentTarget._ctx = ctx;
+        }}
+        onPointerMove={(e) => {
+          if (!e.buttons || !e.currentTarget._ctx) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          e.currentTarget._ctx.lineTo(e.clientX - r.left, e.clientY - r.top);
+          e.currentTarget._ctx.stroke();
+        }}
+      />
+      <button
+        className="fieldGhost"
+        onClick={async () => {
+          const canvas = document.querySelector(".signPad");
+          await fetch("/api/signatures", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId,
+              assetCode: asset.code,
+              name: "Șef echipă",
+              image: canvas.toDataURL("image/png"),
+            }),
+          });
+          setNotice("Semnătură salvată pe " + asset.code);
+        }}
+      >
+        Salvează semnătura
+      </button>
+      <a className="fieldGhost" href={publicUrl} target="_blank" rel="noreferrer">
+        Fișă publică {asset.code}
+      </a>
+      <a className="fieldGhost" href={`/api/reel/${projectId}`} target="_blank" rel="noreferrer">
+        Trailer 12s · vineri
+      </a>
+      <button className="fieldGhost" onClick={() => go("Site Live")}>
+        Deschide jurnalul zilei
+      </button>
+    </div>
+  );
+}

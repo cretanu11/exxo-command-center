@@ -1,0 +1,74 @@
+export function toRad(d) {
+  return (d * Math.PI) / 180;
+}
+export function toDeg(r) {
+  return (r * 180) / Math.PI;
+}
+export function haversine(a, b) {
+  if (!a || !b || a.lat == null || b.lat == null) return Infinity;
+  const R = 6371000,
+    dLat = toRad(b.lat - a.lat),
+    dLon = toRad(b.lon - a.lon),
+    la1 = toRad(a.lat),
+    la2 = toRad(b.lat);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+export function bearing(from, to) {
+  if (!from || !to) return 0;
+  const y =
+      Math.sin(toRad(to.lon - from.lon)) * Math.cos(toRad(to.lat)),
+    x =
+      Math.cos(toRad(from.lat)) * Math.sin(toRad(to.lat)) -
+      Math.sin(toRad(from.lat)) *
+        Math.cos(toRad(to.lat)) *
+        Math.cos(toRad(to.lon - from.lon));
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+export function wrapDelta(a, b) {
+  let d = b - a;
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+export function nearestAsset(assets, pos) {
+  let best = null,
+    dist = Infinity;
+  for (const asset of assets || []) {
+    if (asset.lat == null || asset.lon == null) continue;
+    const d = haversine(pos, { lat: asset.lat, lon: asset.lon });
+    if (d < dist) {
+      dist = d;
+      best = asset;
+    }
+  }
+  return best ? { asset: best, dist } : null;
+}
+export function nextAlong(asset, assets, segments) {
+  if (!asset) return null;
+  const out = (segments || []).find(
+    (s) =>
+      s.from_asset_id === asset.id ||
+      s.from_code === asset.code,
+  );
+  if (!out) return null;
+  const target =
+    (assets || []).find(
+      (a) => a.id === out.to_asset_id || a.code === out.to_code,
+    ) || null;
+  return { segment: out, asset: target };
+}
+export function crossTrack(pos, a, b) {
+  if (!pos || !a || !b) return null;
+  const d13 = haversine(a, pos);
+  const br13 = toRad(bearing(a, pos));
+  const br12 = toRad(bearing(a, b));
+  return Math.asin(Math.sin(d13 / 6371000) * Math.sin(br13 - br12)) * 6371000;
+}
+export function headingFromEvent(e) {
+  if (e?.webkitCompassHeading != null) return e.webkitCompassHeading;
+  if (e?.alpha == null) return null;
+  return (360 - e.alpha) % 360;
+}

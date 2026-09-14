@@ -1,0 +1,814 @@
+.connectivity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.connectivity i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.connectivity.online {
+  color: var(--green);
+}
+.connectivity.online i {
+  background: var(--green);
+  box-shadow: 0 0 12px var(--green);
+}
+.topoToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.topoToolbar > label {
+  color: var(--muted);
+  font-size: 10px;
+}
+.topoToolbar select {
+  display: block;
+  margin-top: 5px;
+  min-width: 210px;
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 9px;
+}
+.topoStats {
+  display: flex;
+  gap: 20px;
+}
+.topoStats span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.topoStats svg {
+  color: var(--green);
+  width: 16px;
+}
+.topoStats b {
+  color: var(--text);
+  font: 700 15px Manrope;
+}
+.topoStats .warn svg,
+.topoStats .warn b {
+  color: var(--red);
+}
+.topoActions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+.topoActions a {
+  text-decoration: none;
+}
+.topoLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) 360px;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.mapPanel {
+  position: relative;
+  overflow: hidden;
+  min-height: min(68vh, 720px);
+}
+.topoMap {
+  position: absolute;
+  inset: 0;
+}
+.mapLegend {
+  position: absolute;
+  z-index: 2;
+  left: 14px;
+  top: 14px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 9px 11px;
+  font-size: 9px;
+}
+.mapLegend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mapLegend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.mapLegend .ok {
+  background: var(--green);
+}
+.mapLegend .bad {
+  background: var(--red);
+}
+.mapLegend small {
+  color: var(--muted);
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.maplibregl-ctrl-group {
+  background: var(--panel) !important;
+}
+html.night .maplibregl-ctrl-group button,
+:root:not(.day) .maplibregl-ctrl-group button {
+  filter: invert(1);
+}
+html.day .maplibregl-ctrl-group button {
+  filter: none;
+}
+.pointPanel {
+  min-height: min(68vh, 720px);
+  padding: 18px;
+}
+.assetStatusActions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.assetStatusActions button {
+  border: 1px solid var(--line);
+  background: #0b151c;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 9px 5px;
+  font-size: 9px;
+}
+.assetStatusActions button:hover {
+  border-color: var(--amber);
+  color: var(--text);
+}
+.pointHead {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 15px;
+}
+.pointHead small,
+.pointHead span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.pointHead h2 {
+  margin: 3px 0;
+  font: 800 25px Manrope;
+}
+.pointHead button {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 25px;
+}
+.coords {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 15px 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.coords div {
+  padding: 12px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.coords div:nth-child(2) {
+  border-right: 0;
+}
+.coords div:last-child {
+  grid-column: 1/-1;
+  border: 0;
+}
+.coords small,
+.coords strong {
+  display: block;
+}
+.coords small {
+  color: var(--muted);
+  font-size: 9px;
+}
+.coords strong {
+  font: 700 14px Manrope;
+  margin-top: 5px;
+}
+.deviations {
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 13px;
+}
+.deviations h3 {
+  font-size: 11px;
+  margin: 0 0 11px;
+}
+.deviations > div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  margin-top: 8px;
+}
+.deviations p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--red);
+  font-size: 10px;
+  margin: 12px 0 0;
+}
+.deviations p.safe {
+  color: var(--green);
+}
+.deviations svg {
+  width: 15px;
+}
+.pointEvidence {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 13px 0;
+}
+.pointEvidence button {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 7px;
+  padding: 10px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.pointEvidence svg {
+  width: 15px;
+  vertical-align: -4px;
+}
+.validate {
+  width: 100%;
+  justify-content: center;
+}
+.validated {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  color: var(--green);
+  border: 1px solid #2a6748;
+  border-radius: 7px;
+  padding: 10px;
+  font-size: 10px;
+}
+.emptyPoint {
+  height: 470px;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--muted);
+}
+.emptyPoint svg {
+  width: 42px;
+  height: 42px;
+  margin: auto;
+  color: var(--amber);
+}
+.emptyPoint h2 {
+  color: var(--text);
+  font-size: 16px;
+  margin: 15px 0 4px;
+}
+.emptyPoint p {
+  font-size: 10px;
+  max-width: 210px;
+}
+.topoRegister {
+  overflow: hidden;
+}
+.topoRegister .panelTitle h2 small {
+  display: block;
+  color: var(--muted);
+  font: 400 9px DM Sans;
+  margin-top: 3px;
+}
+.topoFilters {
+  display: flex !important;
+  gap: 5px;
+}
+.topoFilters button {
+  border: 1px solid var(--line);
+  border-radius: 5px !important;
+  padding: 6px 10px !important;
+  color: var(--muted) !important;
+}
+.topoFilters button.active {
+  border-color: var(--amber);
+  color: var(--amber) !important;
+}
+.pointRow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 0.7fr 1.3fr 1.2fr 0.6fr 0.7fr 0.8fr;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 15px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 10px;
+}
+.pointRow:not(.head):hover {
+  background: #ffffff04;
+}
+.pointRow.head {
+  color: var(--muted);
+  font-size: 9px;
+}
+.pointRow span b,
+.pointRow span small {
+  display: block;
+}
+.pointRow span small {
+  color: var(--muted);
+  margin-top: 3px;
+}
+.pointRow .danger {
+  color: var(--red);
+}
+.pointStatus {
+  width: max-content;
+  border-radius: 10px;
+  padding: 4px 8px;
+  color: var(--amber);
+  background: #f9bb3610;
+}
+.pointStatus.validated {
+  color: var(--green);
+  background: #42d88b10;
+}
+@media (max-width: 1100px) {
+  .topoToolbar {
+    flex-wrap: wrap;
+  }
+  .topoActions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .topoLayout {
+    grid-template-columns: 1fr;
+  }
+  .pointPanel {
+    min-height: auto;
+  }
+  .emptyPoint {
+    height: 240px;
+  }
+}
+@media (max-width: 760px) {
+  .connectivity {
+    padding: 6px 9px;
+    font-size: 9px;
+  }
+  .topoToolbar {
+    display: block;
+    padding: 12px;
+  }
+  .topoToolbar select {
+    width: 100%;
+  }
+  .topoStats {
+    justify-content: space-between;
+    margin: 14px 0;
+  }
+  .topoStats span {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 2px 6px;
+  }
+  .topoStats span svg {
+    grid-row: 1/3;
+  }
+  .topoActions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .topoActions .primary {
+    grid-column: 1/-1;
+    justify-content: center;
+  }
+  .mapPanel {
+    min-height: 390px;
+  }
+  .mapLegend {
+    right: 10px;
+    left: 10px;
+    top: 10px;
+  }
+  .pointPanel {
+    padding: 13px;
+  }
+  .pointRow {
+    grid-template-columns: 0.8fr 1.4fr 0.8fr;
+    padding: 11px;
+  }
+  .pointRow > *:nth-child(3),
+  .pointRow > *:nth-child(4),
+  .pointRow > *:nth-child(5) {
+    display: none;
+  }
+  .topoFilters button {
+    padding: 5px 7px !important;
+  }
+  .topoRegister .panelTitle {
+    align-items: flex-end;
+  }
+}
+.photoAction {
+  cursor: pointer;
+}
+.mapWeather {
+  position: absolute;
+  z-index: 4;
+  right: 54px;
+  top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(320px, 46vw);
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px #0006;
+}
+.mapWeather svg {
+  color: var(--blue);
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.mapWeather strong {
+  display: block;
+  font-size: 13px;
+}
+.mapWeather small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mapWeather.halt {
+  border-color: var(--red);
+}
+.mapWeather.halt svg,
+.mapWeather.halt strong {
+  color: var(--red);
+}
+.layerControl {
+  position: absolute;
+  z-index: 3;
+  top: 58px;
+  left: 14px;
+  width: 220px;
+  max-height: min(360px, 48vh);
+  overflow: auto;
+  padding: 12px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: 0 14px 40px #0008;
+}
+.layerControl strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 700 11px Manrope;
+  margin-bottom: 10px;
+}
+.layerControl strong svg {
+  width: 15px;
+  color: var(--amber);
+}
+.layerControl label {
+  display: grid;
+  grid-template-columns: 16px 18px 1fr;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 9px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.layerControl input {
+  accent-color: var(--amber);
+}
+.layerControl label i {
+  height: 3px;
+  border-radius: 3px;
+}
+.safeText {
+  color: var(--green) !important;
+}
+.danger {
+  color: var(--red) !important;
+}
+.assetTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin: 12px 0;
+}
+.assetTabs button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px 6px;
+  background: #081117;
+  color: var(--muted);
+  font-size: 9px;
+}
+.assetTabs button.active {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.assetTabs svg {
+  width: 14px;
+  vertical-align: -4px;
+}
+.topoOps {
+  display: grid;
+  grid-template-columns: 1.15fr 0.9fr 1fr 1fr 1fr 1.2fr;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+.opPanel {
+  padding: 12px;
+  min-height: 205px;
+}
+.opPanel h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 11px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  font: 700 11px Manrope;
+}
+.opPanel h3 svg {
+  width: 16px;
+  color: var(--amber);
+}
+.opPanel h3 b {
+  margin-left: auto;
+  background: var(--red);
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+}
+.opRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 5px 0;
+  color: var(--muted);
+  font-size: 8px;
+}
+.opRow span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.opRow i {
+  width: 8px;
+  height: 3px;
+}
+.opRow strong {
+  color: var(--text);
+  font-size: 9px;
+}
+.opMetric {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  text-align: center;
+  margin: 22px 0;
+}
+.opMetric strong {
+  font: 800 25px Manrope;
+  color: var(--green);
+}
+.opMetric small {
+  font-size: 8px;
+  color: var(--muted);
+}
+.opPanel > p {
+  font-size: 8px;
+  color: var(--muted);
+}
+.opPanel > button,
+.issuesPanel button {
+  width: 100%;
+  margin-top: 9px;
+  border: 1px solid #66501e;
+  background: transparent;
+  color: var(--amber);
+  border-radius: 5px;
+  padding: 7px;
+  font-size: 8px;
+}
+.checklistPanel label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 8px;
+  padding: 5px 0;
+}
+.checklistPanel input {
+  accent-color: var(--green);
+}
+.checklistPanel small {
+  display: block;
+  color: var(--amber);
+  font-size: 8px;
+  margin-top: 7px;
+}
+.issuesPanel > div {
+  display: grid;
+  grid-template-columns: 8px auto 1fr;
+  gap: 5px;
+  padding: 6px 0;
+  font-size: 8px;
+}
+.issuesPanel > div i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.issuesPanel > div i.amberDot {
+  background: var(--amber);
+}
+.issuesPanel > div span {
+  color: var(--red);
+  text-align: right;
+}
+.docsPanel a {
+  display: block;
+  color: #c7d0d6;
+  text-decoration: none;
+  font-size: 8px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.docsPanel a:hover {
+  color: var(--amber);
+}
+.brainPanel > div {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px;
+}
+.brainPanel input {
+  min-width: 0;
+  flex: 1;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: white;
+  font-size: 8px;
+  padding: 5px;
+}
+.brainPanel > div button {
+  border: 0;
+  background: var(--amber);
+  color: #081016;
+  border-radius: 4px;
+}
+.duplicateWarn {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--amber);
+  border: 1px solid #66501e;
+  background: #17170f;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 10px;
+  margin: 12px 0 0;
+}
+.duplicateWarn svg {
+  width: 14px;
+  flex: none;
+  margin-top: 1px;
+}
+.segmentList {
+  margin: 12px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.segmentList h3 {
+  font-size: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.segmentList button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 8px 10px;
+  color: var(--text);
+}
+.segmentList button small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font-size: 9px;
+}
+.segmentList button.active {
+  background: #f9bb3612;
+}
+.layerControl label i[style] {
+  border-radius: 3px;
+}
+.brainPanel .quickAsk {
+  margin-top: 5px;
+  text-align: left;
+  color: #abb8c1;
+  border-color: var(--line);
+}
+.brainPanel p {
+  color: #d7e0e5;
+  background: #081117;
+  border-radius: 5px;
+  padding: 8px;
+  line-height: 1.45;
+}
+@media (max-width: 1450px) {
+  .topoOps {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .topoOps {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .layerControl {
+    width: 185px;
+  }
+  .topoActions {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 560px) {
+  .topoOps {
+    grid-template-columns: 1fr;
+  }
+  .opPanel {
+    min-height: auto;
+  }
+  .layerControl {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    width: 170px;
+    max-height: 178px;
+    overflow: auto;
+  }
+  .mapLegend {
+    display: none;
+  }
+  .photoAction {
+    justify-content: center;
+  }
+  .topoActions .primary {
+    grid-column: auto;
+  }
+  .topoActions {
+    grid-template-columns: 1fr 1fr;
+  }
+  .topoActions > * {
+    min-width: 0;
+  }
+}

@@ -1,0 +1,700 @@
+import fs from "node:fs";
+import path from "node:path";
+import PDFDocument from "pdfkit";
+
+export const PROJECTS = [
+  {
+    id: "corbii",
+    name: "Corbii Mari",
+    type: "Rețea apă și canalizare",
+    county: "Dâmbovița",
+    lat: 44.5162,
+    lon: 25.4849,
+    color: "#f9bb36",
+    deadline: "18 oct. 2026",
+  },
+  {
+    id: "buftea",
+    name: "Buftea",
+    type: "Extindere rețea canalizare",
+    county: "Ilfov",
+    lat: 44.562,
+    lon: 25.948,
+    color: "#f06b61",
+    deadline: "04 nov. 2026",
+  },
+  {
+    id: "corbeanca",
+    name: "Corbeanca",
+    type: "Infrastructură rutieră și utilități",
+    county: "Ilfov",
+    lat: 44.6,
+    lon: 26.044,
+    color: "#42d88b",
+    deadline: "28 sept. 2026",
+  },
+];
+
+export const projectById = (id) =>
+  PROJECTS.find((item) => item.id === id) || PROJECTS[0];
+export const projectByName = (name) =>
+  PROJECTS.find((item) => item.name === name) || PROJECTS[0];
+
+const WMO = {
+  0: "Cer senin",
+  1: "Predominant senin",
+  2: "Parțial noros",
+  3: "Noros",
+  45: "Ceață",
+  48: "Ceață cu chiciură",
+  51: "Burniță slabă",
+  53: "Burniță",
+  61: "Ploaie slabă",
+  63: "Ploaie",
+  65: "Ploaie puternică",
+  71: "Ninsoare",
+  80: "Averse",
+  95: "Furtună",
+};
+
+export function weatherText(code, temperature) {
+  const label = WMO[code] || WMO[Math.floor(code)] || "Condiții locale";
+  return temperature == null
+    ? label
+    : `${Math.round(temperature)}°C · ${label}`;
+}
+
+export function ensureOpsSchema(db) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS documents(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  name TEXT,
+  category TEXT,
+  file_path TEXT,
+  mime TEXT,
+  size INTEGER,
+  source TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS issues(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  code TEXT UNIQUE,
+  title TEXT,
+  priority TEXT,
+  status TEXT DEFAULT 'Deschis',
+  asset_code TEXT,
+  note TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS attachments(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  entity_type TEXT,
+  entity_id TEXT,
+  asset_code TEXT,
+  kind TEXT,
+  file_path TEXT,
+  mime TEXT,
+  caption TEXT,
+  lon REAL,
+  lat REAL,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS trench_sections(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  asset_id INTEGER,
+  asset_code TEXT,
+  width_m REAL,
+  depth_m REAL,
+  span_m REAL,
+  points_json TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS material_stock(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  item_code TEXT,
+  name TEXT,
+  unit TEXT,
+  quantity REAL,
+  unit_price REAL,
+  movement TEXT,
+  nir_number TEXT,
+  log_id INTEGER,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS equipment_hours(
+  id INTEGER PRIMARY KEY,
+  log_id INTEGER,
+  project_id TEXT,
+  name TEXT,
+  hours REAL,
+  rate REAL,
+  cost REAL,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS invoices(
+  id INTEGER PRIMARY KEY,
+  statement_id INTEGER,
+  project_id TEXT,
+  number TEXT,
+  total REAL,
+  status TEXT DEFAULT 'issued',
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS whatsapp_messages(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  sender TEXT,
+  body TEXT,
+  asset_code TEXT,
+  media_path TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS weather_snapshots(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  log_id INTEGER,
+  work_date TEXT,
+  temperature REAL,
+  weather_code INTEGER,
+  windspeed REAL,
+  precipitation REAL,
+  summary TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS notifications(
+  id INTEGER PRIMARY KEY,
+  title TEXT,
+  body TEXT,
+  href TEXT,
+  read INTEGER DEFAULT 0,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS doc_chunks(
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER,
+  project_id TEXT,
+  title TEXT,
+  body TEXT
+);
+CREATE TABLE IF NOT EXISTS site_projects(
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  type TEXT,
+  county TEXT,
+  deadline TEXT,
+  contract REAL DEFAULT 0,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crew_timesheets(
+  id INTEGER PRIMARY KEY,
+  log_id INTEGER,
+  project_id TEXT,
+  person TEXT,
+  hours REAL,
+  segment_id INTEGER,
+  from_code TEXT,
+  to_code TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS utility_conflicts(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  utility_type TEXT,
+  from_code TEXT,
+  to_code TEXT,
+  distance_m REAL,
+  lon REAL,
+  lat REAL,
+  issue_id INTEGER,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS receptions(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  asset_id INTEGER,
+  asset_code TEXT,
+  status TEXT DEFAULT 'open',
+  created_at TEXT,
+  closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS briefs(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  week_key TEXT,
+  text TEXT,
+  document_id INTEGER,
+  sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS signatures(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  asset_code TEXT,
+  role TEXT,
+  name TEXT,
+  image_path TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ocr_scans(
+  id INTEGER PRIMARY KEY,
+  project_id TEXT,
+  segment_id INTEGER,
+  dn TEXT,
+  material TEXT,
+  lot TEXT,
+  raw TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS app_meta(
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY,
+  role TEXT,
+  name TEXT,
+  title TEXT,
+  created_at TEXT
+);`);
+  const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
+  if (!cols.includes("measured_z"))
+    db.exec("ALTER TABLE survey_assets ADD COLUMN measured_z REAL");
+  try {
+    db.exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(title, body, project_id, document_id UNINDEXED)",
+    );
+  } catch {}
+}
+
+export function purgeDemo(db) {
+  const done = db.prepare("SELECT value FROM app_meta WHERE key='purged_demo'").get();
+  if (done?.value === "1") return;
+  const tables = [
+    "issues",
+    "notifications",
+    "material_stock",
+    "daily_logs",
+    "executed_quantities",
+    "operational_costs",
+    "claims",
+    "statements",
+    "statement_lines",
+    "executed_segments",
+    "crew_timesheets",
+    "whatsapp_messages",
+    "weather_snapshots",
+    "hidden_work_checks",
+    "receptions",
+    "briefs",
+    "invoices",
+    "equipment_hours",
+    "documents",
+    "doc_chunks",
+    "attachments",
+    "utility_conflicts",
+    "signatures",
+    "ocr_scans",
+  ];
+  for (const table of tables) {
+    try {
+      db.exec(`DELETE FROM ${table}`);
+    } catch {}
+  }
+  try {
+    db.exec("DELETE FROM estimates");
+    db.exec("DELETE FROM estimate_items");
+  } catch {}
+  try {
+    db.exec("UPDATE survey_segments SET status='planned'");
+    db.exec("UPDATE survey_assets SET status='from_dxf'");
+  } catch {}
+  db.prepare("INSERT OR REPLACE INTO app_meta(key,value) VALUES('purged_demo','1')").run();
+}
+
+export function seedOps(_db, _now) {}
+
+export function nextIssueCode(db) {
+  const last = db
+    .prepare(
+      "SELECT code FROM issues WHERE code LIKE 'INC-%' ORDER BY id DESC LIMIT 1",
+    )
+    .get();
+  const n = last ? Number(String(last.code).replace(/\D/g, "")) + 1 : 25;
+  return `INC-${String(n).padStart(3, "0")}`;
+}
+
+export function detectAssetCode(text = "") {
+  const match = String(text)
+    .toUpperCase()
+    .match(/\b(CM|CP)\d+(?:\.\d+)?\b/);
+  return match ? match[0] : "";
+}
+
+export function parseVoiceText(text = "") {
+  const raw = String(text);
+  const codes = [
+    ...raw.toUpperCase().matchAll(/\b(CM|CP)\d+(?:\.\d+)?\b/g),
+  ].map((m) => m[0]);
+  const qty = raw.match(/(\d+(?:[.,]\d+)?)\s*(ml|m|metri|metro)/i);
+  const hours = raw.match(/(\d+(?:[.,]\d+)?)\s*(ore|oră|h)\b/i);
+  const fromCode = codes[0] || "";
+  const toCode = codes[1] || "";
+  return {
+    text: raw,
+    fromCode,
+    toCode,
+    assetCode: fromCode,
+    quantity: qty ? Number(qty[1].replace(",", ".")) : null,
+    unit: qty ? "ml" : "",
+    hours: hours ? Number(hours[1].replace(",", ".")) : null,
+    activity: raw,
+    summary: [
+      fromCode && toCode ? `${fromCode} → ${toCode}` : fromCode,
+      qty ? `${qty[1]} ml` : "",
+      hours ? `${hours[1]} h utilaj` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || raw,
+  };
+}
+
+export function speakFromField({ parsed, asset, checks, segment }) {
+  const code = parsed?.assetCode || asset?.code;
+  const slope = segment?.slope ?? asset?.slope;
+  const missing = [];
+  if (checks) {
+    if (!checks.excavation) missing.push("săpătura");
+    if (!checks.pipe_laid) missing.push("pozarea");
+    if (!checks.backfill) missing.push("compactarea");
+    if (!checks.photos) missing.push("fotografia");
+  }
+  if (slope != null && slope < 0)
+    return `Stop. Contrapantă pe ${code || "tronson"}. Nu astupa.`;
+  if (slope != null && slope < 0.4)
+    return `Stop. Pantă ${Number(slope).toFixed(2)} la sută. Sub toleranță. Nu astupa.`;
+  if (code && checks && !missing.length && slope != null)
+    return `${code}, pantă ${Number(slope).toFixed(1)}, poți astupa.`;
+  if (code && checks && !missing.length)
+    return `${code}, bife complete, poți astupa.`;
+  if (code && missing.length)
+    return `${code}. Mai trebuie ${missing.join(", ")}.`;
+  if (parsed?.quantity)
+    return `Am notat ${parsed.quantity} ml${code ? " pe " + code : ""}.`;
+  if (code) return `${code}. Am înregistrat.`;
+  return parsed?.summary || parsed?.text || "Am înregistrat.";
+}
+
+export function composeBrief({
+  project,
+  weather,
+  issues = [],
+  segments = [],
+  margins,
+  duplicates = [],
+  logs = [],
+}) {
+  const open = issues.filter((item) => item.status !== "Rezolvat");
+  const executed = segments.filter(
+    (item) => item.status === "executed" || item.status === "validated",
+  );
+  const planned = segments.filter((item) => item.status === "planned");
+  const bad = segments.filter(
+    (item) => item.slope != null && item.slope < 0.4,
+  );
+  const lines = [
+    `EXXO · Brief ${project?.name || "șantier"}`,
+    weather?.summary ? `Meteo: ${weather.summary}` : "Meteo: indisponibil",
+    `Tronsoane: ${executed.length} executate / ${segments.length} în rețea · ${planned.length} rămase planificate`,
+    margins
+      ? `Bani: venit jurnale ${Math.round(margins.journalRevenue || 0)} lei · cost ${Math.round(margins.journalCost || 0)} lei · marjă ${Math.round(margins.periodMargin || 0)} lei · nealocat ${Math.round(margins.unallocatedCost || 0)} lei`
+      : "Bani: fără jurnale mapate",
+    open.length
+      ? `Probleme deschise (${open.length}): ${open
+          .slice(0, 4)
+          .map((item) => item.code || item.title)
+          .join("; ")}`
+      : "Probleme: niciuna deschisă",
+    duplicates[0]
+      ? `Atenție DXF: ${duplicates[0].code} apare de ${duplicates[0].count} ori`
+      : "",
+    bad.length
+      ? `Pante sub 0,40%: ${bad.map((s) => s.from_code + "→" + s.to_code).join(", ")}`
+      : "Pante calculate: toate conforme sau încă fără radier",
+    logs[0]
+      ? `Ultimul jurnal: ${logs[0].work_date} · ${logs[0].from_code || logs[0].team || ""}`
+      : "Niciun jurnal azi",
+    "Nu inventez cote. Ce lipsește rămâne nespecificat.",
+  ].filter(Boolean);
+  return lines.join("\n");
+}
+
+export function saveUpload(dataDir, file, prefix = "file") {
+  const dir = path.join(dataDir, "uploads", prefix);
+  fs.mkdirSync(dir, { recursive: true });
+  const safe = `${Date.now()}-${String(file.originalname || "fisier").replace(/[^\w.-]+/g, "_")}`;
+  const dest = path.join(dir, safe);
+  fs.writeFileSync(dest, file.buffer);
+  return dest;
+}
+
+export function indexDocument(db, documentId, projectId, title, body) {
+  const text = String(body || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 20000);
+  if (!text) return;
+  db.prepare(
+    "INSERT INTO doc_chunks(document_id,project_id,title,body) VALUES(?,?,?,?)",
+  ).run(documentId, projectId, title, text);
+  try {
+    db.prepare(
+      "INSERT INTO doc_fts(title,body,project_id,document_id) VALUES(?,?,?,?)",
+    ).run(title, text, projectId, documentId);
+  } catch {}
+}
+
+export function searchRag(db, query, limit = 8) {
+  const q = String(query || "").trim();
+  if (!q) return [];
+  try {
+    const rows = db
+      .prepare(
+        `SELECT title, body, project_id, document_id FROM doc_fts WHERE doc_fts MATCH ? LIMIT ?`,
+      )
+      .all(q.replace(/[^\wăâîșțĂÂÎȘȚ.\- ]+/g, " "), limit);
+    if (rows.length) return rows;
+  } catch {}
+  const like = `%${q}%`;
+  return db
+    .prepare(
+      `SELECT title, body, project_id, document_id FROM doc_chunks WHERE body LIKE ? OR title LIKE ? ORDER BY id DESC LIMIT ?`,
+    )
+    .all(like, like, limit);
+}
+
+export async function fetchWeather(projectId) {
+  const project = projectById(projectId);
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${project.lat}&longitude=${project.lon}&current=temperature_2m,weather_code,wind_speed_10m,precipitation&timezone=Europe%2FBucharest`;
+  const response = await fetch(url);
+  if (!response.ok) throw Error("Serviciul meteo nu răspunde.");
+  const data = await response.json();
+  const current = data.current || {};
+  return {
+    projectId,
+    temperature: current.temperature_2m,
+    weatherCode: current.weather_code,
+    windspeed: current.wind_speed_10m,
+    precipitation: current.precipitation,
+    summary: weatherText(current.weather_code, current.temperature_2m),
+    time: current.time,
+    halt:
+      Number(current.precipitation) >= 8 || Number(current.weather_code) >= 95,
+    haltReason:
+      Number(current.weather_code) >= 95
+        ? "Furtună — nu se astupă / nu se toarnă"
+        : Number(current.precipitation) >= 8
+          ? `Ploaie ${current.precipitation} mm — oprire astupare`
+          : "",
+  };
+}
+
+export function stockBalance(db, projectId) {
+  const rows = db
+    .prepare(
+      `SELECT item_code,name,unit,SUM(CASE WHEN movement='nir' THEN quantity ELSE -quantity END) qty,
+        MAX(unit_price) unit_price
+       FROM material_stock WHERE project_id=? GROUP BY item_code,name,unit`,
+    )
+    .all(projectId);
+  return rows;
+}
+
+export function opsBundle(db) {
+  return {
+    documents: db
+      .prepare("SELECT * FROM documents ORDER BY id DESC LIMIT 200")
+      .all(),
+    issues: db.prepare("SELECT * FROM issues ORDER BY id DESC").all(),
+    attachments: db
+      .prepare("SELECT * FROM attachments ORDER BY id DESC LIMIT 300")
+      .all(),
+    stock: db
+      .prepare("SELECT * FROM material_stock ORDER BY id DESC LIMIT 200")
+      .all(),
+    stockBalance: PROJECTS.flatMap((project) =>
+      stockBalance(db, project.id).map((row) => ({
+        ...row,
+        project_id: project.id,
+      })),
+    ),
+    equipmentHours: db
+      .prepare("SELECT * FROM equipment_hours ORDER BY id DESC LIMIT 200")
+      .all(),
+    invoices: db.prepare("SELECT * FROM invoices ORDER BY id DESC").all(),
+    whatsapp: db
+      .prepare("SELECT * FROM whatsapp_messages ORDER BY id DESC LIMIT 100")
+      .all(),
+    weather: db
+      .prepare("SELECT * FROM weather_snapshots ORDER BY id DESC LIMIT 50")
+      .all(),
+    notifications: db
+      .prepare("SELECT * FROM notifications ORDER BY id DESC LIMIT 40")
+      .all(),
+    siteProjects: db.prepare("SELECT * FROM site_projects ORDER BY name").all(),
+    projectsMeta: PROJECTS,
+    crew: db
+      .prepare("SELECT * FROM crew_timesheets ORDER BY id DESC LIMIT 200")
+      .all(),
+    conflicts: db
+      .prepare("SELECT * FROM utility_conflicts ORDER BY id DESC LIMIT 100")
+      .all(),
+    receptions: db.prepare("SELECT * FROM receptions ORDER BY id DESC").all(),
+    briefs: db.prepare("SELECT * FROM briefs ORDER BY id DESC LIMIT 20").all(),
+    signatures: db
+      .prepare("SELECT * FROM signatures ORDER BY id DESC LIMIT 100")
+      .all(),
+    ocr: db.prepare("SELECT * FROM ocr_scans ORDER BY id DESC LIMIT 100").all(),
+  };
+}
+
+export function parsePipeOcr(text = "") {
+  const raw = String(text).toUpperCase();
+  const dn = (raw.match(/\bDN\s*(\d{2,4})\b/) || raw.match(/\b(\d{2,4})\s*MM\b/) || [])[1];
+  const material = (raw.match(/\b(PVC|PEHD|PE-HD|PP|BETON|GRPP|FONTA)\b/) || [])[1] || "";
+  const lot = (raw.match(/\b(?:LOT|SARJA|ȘARJA|SHARJA)[:\s-]*([A-Z0-9-]+)/) || [])[1] || "";
+  return { dn: dn ? `DN${dn}` : "", material, lot, raw: String(text).slice(0, 500) };
+}
+
+export function supplyQueue(db, projectId) {
+  const planned = db
+    .prepare(
+      `SELECT COALESCE(SUM(length_m),0) m FROM survey_segments WHERE project_id=? AND status='planned'`,
+    )
+    .get(projectId).m;
+  const stock = db
+    .prepare(
+      `SELECT item_code,name,unit,SUM(CASE WHEN movement='nir' THEN quantity ELSE -quantity END) qty
+       FROM material_stock WHERE project_id=? GROUP BY item_code,name,unit`,
+    )
+    .all(projectId);
+  const pipe = stock.find((s) => /pvc|dn|pehd|conduct/i.test(`${s.item_code} ${s.name}`));
+  const sand = stock.find((s) => /nisip/i.test(`${s.item_code} ${s.name}`));
+  return {
+    plannedMl: planned,
+    pipeNeed: planned,
+    pipeStock: pipe?.qty || 0,
+    pipeGap: Math.max(0, planned - (pipe?.qty || 0)),
+    sandNeed: planned * 0.08,
+    sandStock: sand?.qty || 0,
+    sandGap: Math.max(0, planned * 0.08 - (sand?.qty || 0)),
+  };
+}
+
+export function notify(db, now, title, body, href = "") {
+  db.prepare(
+    "INSERT INTO notifications(title,body,href,created_at) VALUES(?,?,?,?)",
+  ).run(title, body, href, now());
+}
+
+export function parseWhatsAppText(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const messages = [];
+  const pattern =
+    /^\[?(\d{1,2}[./]\d{1,2}[./]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)\]?\s*-?\s*([^:]+):\s*(.*)$/;
+  for (const line of lines) {
+    const match = line.match(pattern);
+    if (!match) continue;
+    messages.push({
+      sender: match[3].trim(),
+      body: match[4].trim(),
+      assetCode: detectAssetCode(match[4]),
+    });
+  }
+  return messages;
+}
+
+function arial() {
+  return "/System/Library/Fonts/Supplemental/Arial.ttf";
+}
+function arialBold() {
+  return "/System/Library/Fonts/Supplemental/Arial Bold.ttf";
+}
+
+export function writeSimplePdf(res, filename, title, lines) {
+  const doc = new PDFDocument({ size: "A4", margin: 45 });
+  doc.registerFont("Exxo", arial()).registerFont("ExxoBold", arialBold());
+  res.set({
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+  });
+  doc.pipe(res);
+  doc.font("ExxoBold").fontSize(18).text("EXXO CONSTRUCT");
+  doc.fontSize(13).text(title).moveDown(0.4);
+  doc.font("Exxo").fontSize(10).fillColor("#333");
+  for (const line of lines) {
+    doc.text(String(line)).moveDown(0.25);
+  }
+  doc.end();
+}
+
+export function profileChains(segments = []) {
+  const nodes = new Map();
+  for (const segment of segments) {
+    if (!nodes.has(segment.from_asset_id))
+      nodes.set(segment.from_asset_id, {
+        id: segment.from_asset_id,
+        code: segment.from_code,
+        invert: segment.invert_from,
+        edges: [],
+      });
+    if (!nodes.has(segment.to_asset_id))
+      nodes.set(segment.to_asset_id, {
+        id: segment.to_asset_id,
+        code: segment.to_code,
+        invert: segment.invert_to,
+        edges: [],
+      });
+    nodes.get(segment.from_asset_id).edges.push(segment);
+  }
+  const used = new Set();
+  const chains = [];
+  const starts = [...nodes.values()].filter((node) => {
+    const inbound = segments.filter((s) => s.to_asset_id === node.id).length;
+    return inbound === 0 && node.edges.length;
+  });
+  function walk(nodeId, acc) {
+    if (acc.some((item) => item.id === nodeId)) return;
+    const node = nodes.get(nodeId);
+    if (!node) return;
+    acc.push(node);
+    const next = node.edges.find((edge) => !used.has(edge.id));
+    if (!next) return;
+    used.add(next.id);
+    walk(next.to_asset_id, acc);
+  }
+  for (const start of starts) {
+    const acc = [];
+    walk(start.id, acc);
+    if (acc.length > 1) chains.push(acc);
+  }
+  for (const segment of segments) {
+    if (used.has(segment.id)) continue;
+    chains.push([
+      {
+        id: segment.from_asset_id,
+        code: segment.from_code,
+        invert: segment.invert_from,
+      },
+      {
+        id: segment.to_asset_id,
+        code: segment.to_code,
+        invert: segment.invert_to,
+      },
+    ]);
+  }
+  return chains;
+}
