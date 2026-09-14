@@ -48,22 +48,9 @@ import {
 } from "./ops.mjs";
 import QRCode from "qrcode";
 import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
 import { assetPage, trailerPage } from "./publicPages.mjs";
 
-const USERS = [
-  {
-    pin: "2580",
-    role: "field",
-    name: "Dragomir",
-    title: "Șef echipă · teren",
-  },
-  {
-    pin: "1963",
-    role: "office",
-    name: "Alexandru",
-    title: "Owner / Operations",
-  },
-];
 const FIELD_WRITE = [
   "/api/logs",
   "/api/attachments",
@@ -78,8 +65,15 @@ const FIELD_WRITE = [
   "/api/sections",
 ];
 
-const PORT = 8787,
-  dataDir = path.resolve("work/data");
+const PORT = Number(process.env.PORT || 8787),
+  HOST = process.env.HOST || "127.0.0.1",
+  PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, ""),
+  DEVISTIQ_URL = (process.env.DEVISTIQ_URL || "https://devistiq.ro").replace(/\/$/, ""),
+  ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || "office@exxo.ro").trim().toLowerCase(),
+  SESSION_COOKIE = "exxo_session",
+  dataDir = path.resolve(process.env.DATA_DIR || "work/data");
+if (!process.env.EXXO_SSO_SECRET || process.env.EXXO_SSO_SECRET.length < 32)
+  throw new Error("EXXO_SSO_SECRET lipsește sau este prea scurt (minim 32 caractere).");
 fs.mkdirSync(dataDir, { recursive: true });
 const db = new DatabaseSync(path.join(dataDir, "exxo.sqlite"));
 db.transaction = (fn) => () => {
@@ -214,32 +208,89 @@ const app = express(),
     storage: multer.memoryStorage(),
     limits: { fileSize: 100 * 1024 * 1024 },
   });
+app.disable("x-powered-by");
 app.use(express.json({ limit: "5mb" }));
+app.set("trust proxy", 1);
+function cookieValue(req, name) {
+  for (const part of String(req.headers.cookie || "").split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0 || part.slice(0, index).trim() !== name) continue;
+    try { return decodeURIComponent(part.slice(index + 1).trim()); } catch { return ""; }
+  }
+  return "";
+}
+function setSessionCookie(res, token) {
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800`,
+  );
+}
+function clearSessionCookie(res) {
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+  );
+}
 app.use((req, res, next) => {
   const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const token = header.startsWith("Bearer ")
+    ? header.slice(7)
+    : cookieValue(req, SESSION_COOKIE);
   req.user = token
     ? row("SELECT * FROM sessions WHERE token=?", token) || null
     : null;
+  if (req.user && Date.now() - Date.parse(req.user.created_at) > 8 * 60 * 60 * 1000) {
+    db.prepare("DELETE FROM sessions WHERE token=?").run(req.user.token);
+    req.user = null;
+  }
   next();
 });
-app.post("/api/auth/pin", (req, res) => {
-  const user = USERS.find((item) => item.pin === String(req.body.pin || ""));
-  if (!user) return res.status(401).json({ error: "PIN invalid." });
+app.use((req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method) || !req.user) return next();
+  const origin = String(req.headers.origin || "");
+  const fetchSite = String(req.headers["sec-fetch-site"] || "");
+  if ((origin && origin !== PUBLIC_URL) || (fetchSite && fetchSite !== "same-origin"))
+    return res.status(403).json({ error: "Cerere cross-site refuzată." });
+  next();
+});
+app.get("/health", (_req, res) => res.json({ ok: true }));
+app.get("/api/auth/login", (_req, res) => {
+  const callback = `${PUBLIC_URL}/api/auth/sso/callback`;
+  res.redirect(302, `${DEVISTIQ_URL}/api/exxo-sso?return=${encodeURIComponent(callback)}`);
+});
+app.get("/api/auth/sso/callback", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  let identity;
+  try {
+    identity = jwt.verify(String(req.query.token || ""), process.env.EXXO_SSO_SECRET, {
+      algorithms: ["HS256"],
+      audience: "exxo-command-sso",
+      issuer: "devistiq",
+    });
+  } catch {
+    return res.status(401).send("Autentificarea DEVISTIQ a expirat sau este invalidă.");
+  }
+  if (!identity.admin || String(identity.email || "").toLowerCase() !== ADMIN_EMAIL)
+    return res.status(403).send("Accesul este rezervat administratorului DEVISTIQ.");
+  if (!identity.jti || !identity.exp)
+    return res.status(401).send("Tokenul SSO nu conține identificatorul necesar.");
+  db.prepare("DELETE FROM sso_assertions WHERE expires_at < ?").run(Math.floor(Date.now() / 1000));
+  try {
+    db.prepare("INSERT INTO sso_assertions(jti,expires_at) VALUES(?,?)").run(identity.jti, identity.exp);
+  } catch {
+    return res.status(401).send("Tokenul SSO a fost deja folosit.");
+  }
   const token = crypto.randomBytes(24).toString("hex");
   db.prepare(
     "INSERT INTO sessions(token,role,name,title,created_at) VALUES(?,?,?,?,?)",
-  ).run(token, user.role, user.name, user.title, now());
-  res.json({
-    token,
-    role: user.role,
-    name: user.name,
-    title: user.title,
-  });
+  ).run(token, "office", identity.name || identity.email, "Administrator DEVISTIQ", now());
+  setSessionCookie(res, token);
+  res.redirect(303, "/");
 });
 app.post("/api/auth/logout", (req, res) => {
   if (req.user)
     db.prepare("DELETE FROM sessions WHERE token=?").run(req.user.token);
+  clearSessionCookie(res);
   res.json({ ok: true });
 });
 app.get("/api/auth/me", (req, res) => {
@@ -263,8 +314,11 @@ const OFFICE_ONLY = [
 ];
 app.use((req, res, next) => {
   if (req.path.startsWith("/api/auth")) return next();
-  if (req.path.startsWith("/p/") || req.path.startsWith("/api/public") || req.path.startsWith("/api/radar"))
-    return next();
+  if (!req.user) {
+    if (req.method === "GET" && !req.path.startsWith("/api/"))
+      return res.redirect(302, "/api/auth/login");
+    return res.status(401).json({ error: "Neautentificat." });
+  }
   const officeOnly = OFFICE_ONLY.some((prefix) => req.path.startsWith(prefix));
   if (req.method === "GET" || req.method === "HEAD") {
     if (!officeOnly) return next();
@@ -279,6 +333,36 @@ app.use((req, res, next) => {
   if (!allowed)
     return res.status(403).json({ error: "Cont de teren: doar șanț și jurnal." });
   next();
+});
+
+app.get("/api/ollama/tags", (_req, res) => {
+  res.json({ models: process.env.GROQ_API_KEY ? [{ name: "qwen3:4b" }] : [] });
+});
+app.post("/api/ollama/chat", async (req, res, next) => {
+  try {
+    if (!process.env.GROQ_API_KEY)
+      return res.status(503).json({ error: "Motorul AI nu este configurat." });
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: process.env.GROQ_TEXT_MODEL || "openai/gpt-oss-120b",
+        messages: Array.isArray(req.body?.messages) ? req.body.messages.slice(-30) : [],
+        temperature: Number(req.body?.options?.temperature ?? 0.2),
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok)
+      return res.status(502).json({ error: payload?.error?.message || "Serviciul AI nu răspunde." });
+    res.json({ message: { content: payload.choices?.[0]?.message?.content || "" } });
+  } catch (error) {
+    next(error);
+  }
 });
 function state() {
   return {
@@ -3102,6 +3186,12 @@ app.use((err, req, res, next) => {
     .status(err.status || 500)
     .json({ error: err.message || "Eroare internă" });
 });
-app.listen(PORT, "127.0.0.1", () =>
-  console.log(`EXXO API: http://127.0.0.1:${PORT}`),
+const distDir = path.resolve("dist");
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir, { index: false }));
+  app.get("*splat", (_req, res) => res.sendFile(path.join(distDir, "index.html")));
+}
+
+app.listen(PORT, HOST, () =>
+  console.log(`EXXO API: http://${HOST}:${PORT}`),
 );

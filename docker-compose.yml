@@ -1,0 +1,36 @@
+services:
+  app:
+    build: .
+    image: exxo-command-center:latest
+    container_name: exxo-command
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: 8787
+      HOST: 0.0.0.0
+      DATA_DIR: /app/work/data
+    expose:
+      - "8787"
+    volumes:
+      - exxo_data:/app/work/data
+    networks:
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  exxo_data:
+
+networks:
+  edge:
+    external: true
+    name: devistiq_edge

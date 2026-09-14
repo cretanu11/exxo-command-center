@@ -259,6 +259,10 @@ CREATE TABLE IF NOT EXISTS sessions(
   name TEXT,
   title TEXT,
   created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sso_assertions(
+  jti TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
 );`);
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
   if (!cols.includes("measured_z"))

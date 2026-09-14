@@ -45,10 +45,8 @@ function readSession() {
 }
 const _fetch = window.fetch.bind(window);
 window.fetch = (url, opts = {}) => {
-  const s = readSession();
   const headers = new Headers(opts.headers || {});
-  if (s?.token) headers.set("Authorization", "Bearer " + s.token);
-  return _fetch(url, { ...opts, headers });
+  return _fetch(url, { ...opts, headers, credentials: "same-origin" });
 };
 const nav = [
   ["Comandă", I.LayoutDashboard],
@@ -193,77 +191,20 @@ function Stat({ icon: Icon, label, value, tone }) {
     </div>
   );
 }
-function LockScreen({ onUnlock }) {
-  const [pin, setPin] = useState(""),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  async function submit(value) {
-    const code = value ?? pin;
-    if (code.length !== 4) return;
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch("/api/auth/pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin: code }),
-      });
-      const d = await r.json();
-      if (!r.ok) {
-        setError(d.error || "PIN invalid.");
-        setPin("");
-        setBusy(false);
-        return;
-      }
-      sessionStorage.setItem("exxo-session", JSON.stringify(d));
-      onUnlock(d);
-    } catch {
-      setError("API-ul nu răspunde.");
-    }
-    setBusy(false);
-  }
-  function tap(digit) {
-    if (busy) return;
-    const next = (pin + digit).slice(0, 4);
-    setPin(next);
-    if (next.length === 4) submit(next);
-  }
+function LockScreen() {
   return (
     <div className="lockScreen">
       <Logo />
       <h1>EXXO</h1>
-      <p>Alege lumea ta. PIN de 4 cifre.</p>
+      <p>Acces securizat prin contul de administrator DEVISTIQ.</p>
       <div className="lockRoles">
         <span>
-          <I.Smartphone /> Teren · Dragomir
-        </span>
-        <span>
-          <I.Briefcase /> Birou · Alexandru
+          <I.ShieldCheck /> Exclusiv administrator
         </span>
       </div>
-      <div className="pinDots">
-        {[0, 1, 2, 3].map((i) => (
-          <i key={i} className={pin.length > i ? "on" : ""} />
-        ))}
-      </div>
-      {error ? <strong className="lockErr">{error}</strong> : null}
-      <div className="pinPad">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "←", "0", "OK"].map(
-          (key) => (
-            <button
-              key={key}
-              disabled={busy}
-              onClick={() => {
-                if (key === "←") setPin((p) => p.slice(0, -1));
-                else if (key === "OK") submit();
-                else tap(key);
-              }}
-            >
-              {key}
-            </button>
-          ),
-        )}
-      </div>
+      <a className="primary" href="/api/auth/login">
+        <I.LogIn /> Conectare prin DEVISTIQ
+      </a>
     </div>
   );
 }
@@ -2449,7 +2390,7 @@ function Command({ close, go, session }) {
   );
 }
 function App() {
-  const [session, setSession] = useState(() => readSession()),
+  const [session, setSession] = useState(undefined),
     [live, reload] = useLive(),
     [weather, setWeather] = useState(null),
     [page, setPage] = useState(() =>
@@ -2467,6 +2408,12 @@ function App() {
       () => localStorage.getItem("exxo-theme") || "night",
     );
   const list = catalog(live);
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((response) => response.ok ? response.json() : null)
+      .then((user) => setSession(user))
+      .catch(() => setSession(null));
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("day", theme === "day");
@@ -2503,17 +2450,10 @@ function App() {
   async function lock() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     sessionStorage.removeItem("exxo-session");
-    setSession(null);
+    window.location.assign("/api/auth/login");
   }
-  if (!session)
-    return (
-      <LockScreen
-        onUnlock={(user) => {
-          setSession(user);
-          setPage(user.role === "field" ? "Șanț" : "Comandă");
-        }}
-      />
-    );
+  if (session === undefined) return <div className="lockScreen"><Logo /><p>Se verifică accesul…</p></div>;
+  if (!session) return <LockScreen />;
   let C =
     page === "Comandă" ? (
       <Dashboard go={go} live={live} weather={weather} reload={reload} />
