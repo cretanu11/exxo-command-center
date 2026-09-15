@@ -55,16 +55,28 @@ const nav = [
   ["Comandă", I.LayoutDashboard],
   ["Proiecte", I.Building2],
   ["Site Live", I.MapPin],
-  ["Situații", I.ClipboardList],
+  ["Șanț", I.Smartphone],
   ["Topo & As-Built", I.Waypoints],
   ["Twin 3D", I.Box],
-  ["Șanț", I.Smartphone],
+  ["Situații", I.ClipboardList],
   ["Money Control", I.CircleDollarSign],
-  ["Issues / Claims", I.TriangleAlert],
   ["Documente", I.FileText],
+  ["Issues / Claims", I.TriangleAlert],
   ["Echipă", I.Users],
   ["Istoric", I.History],
   ["EXXO Brain", I.Brain],
+];
+// Doar pentru gruparea vizuală din sidebar — căutarea (Cmd+K) și
+// bottomNav-ul de mobil folosesc lista plată `nav` de mai sus.
+const navGroups = [
+  { label: "Vizualizare", items: ["Comandă", "Proiecte", "Site Live"] },
+  { label: "Teren", items: ["Șanț", "Topo & As-Built", "Twin 3D"] },
+  {
+    label: "Financiar",
+    items: ["Situații", "Money Control", "Documente", "Issues / Claims"],
+  },
+  { label: "Echipă", items: ["Echipă", "Istoric"] },
+  { label: "Asistent", items: ["EXXO Brain"] },
 ];
 const fmt = (n, currency = "RON") =>
   new Intl.NumberFormat("ro-RO").format(Math.round(Number(n) || 0)) +
@@ -500,10 +512,23 @@ function Header({
   );
 }
 function Sidebar({ page, setPage, open, setOpen, session }) {
-  const items =
-    session?.role === "field"
-      ? nav.filter(([name]) => FIELD_PAGES.includes(name))
-      : nav;
+  const isField = session?.role === "field";
+  const items = isField
+    ? nav.filter(([name]) => FIELD_PAGES.includes(name))
+    : nav;
+  const navButton = ([name, Icon]) => (
+    <button
+      key={name}
+      className={page === name ? "active" : ""}
+      onClick={() => {
+        setPage(name);
+        setOpen(false);
+      }}
+    >
+      <Icon />
+      {name}
+    </button>
+  );
   return (
     <aside className={open ? "open" : ""}>
       <Logo />
@@ -512,25 +537,23 @@ function Sidebar({ page, setPage, open, setOpen, session }) {
       </button>
       <div className="product">
         EXXO Command Center
-        <small>
-          {session?.role === "field" ? "Mod teren" : "SC Exxo Construct SRL"}
-        </small>
+        <small>{isField ? "Mod teren" : "SC Exxo Construct SRL"}</small>
       </div>
-      <nav>
-        {items.map(([name, Icon]) => (
-          <button
-            key={name}
-            className={page === name ? "active" : ""}
-            onClick={() => {
-              setPage(name);
-              setOpen(false);
-            }}
-          >
-            <Icon />
-            {name}
-          </button>
-        ))}
-      </nav>
+      {isField ? (
+        <nav>{items.map(navButton)}</nav>
+      ) : (
+        <nav className="navGrouped">
+          {navGroups.map((group) => (
+            <div className="navGroup" key={group.label}>
+              <small>{group.label}</small>
+              {group.items
+                .map((name) => items.find((item) => item[0] === name))
+                .filter(Boolean)
+                .map(navButton)}
+            </div>
+          ))}
+        </nav>
+      )}
       <div className="asideFoot">
         <i />
         <p>
@@ -661,7 +684,7 @@ function ProgressChart({ projects }) {
     </section>
   );
 }
-function Dashboard({ go, live, weather, reload }) {
+function Dashboard({ go, live, weather, reload, session }) {
   const list = catalog(live);
   const openIssues = (live?.issues || []).filter(
     (item) => item.status !== "Rezolvat",
@@ -685,7 +708,7 @@ function Dashboard({ go, live, weather, reload }) {
   return (
     <>
       <PageHead
-        title="Bună dimineața, Alexandru"
+        title={`Bună${session?.name ? ", " + session.name.split(" ")[0] : " dimineața"}`}
         sub="Date live din jurnale, topologie, costuri și probleme."
         action={
           <div className="date">
@@ -698,43 +721,61 @@ function Dashboard({ go, live, weather, reload }) {
             })}
             <br />
             <I.CloudSun /> {weather?.summary || "Meteo în curs de încărcare"}
-            <button
-              className="briefBtn"
-              onClick={async () => {
-                const brief = await fetch("/api/brief/send", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ projectId: "corbii" }),
-                }).then((r) => r.json());
-                await navigator.clipboard?.writeText(brief.text);
-                open(brief.whatsapp, "_blank");
-                reload?.();
-              }}
-            >
-              Brief de luni → WhatsApp
-            </button>
-            <a className="briefBtn" href="/api/weekly/corbii.zip">
-              Pachet săptămânal beneficiar
-            </a>
-            <a className="briefBtn" href="/api/reel/corbii" target="_blank" rel="noreferrer">
-              Trailer 12s
-            </a>
-            <button
-              className="briefBtn"
-              onClick={async () => {
-                await fetch("/api/projects/corbii/clone", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ name: "Șantier nou din Corbii" }),
-                });
-                reload?.();
-              }}
-            >
-              Clonează șantier
-            </button>
           </div>
         }
       />
+      <div className="quickActions">
+        <button
+          className="quickAction"
+          onClick={async () => {
+            const brief = await fetch("/api/brief/send", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ projectId: "corbii" }),
+            }).then((r) => r.json());
+            await navigator.clipboard?.writeText(brief.text);
+            open(brief.whatsapp, "_blank");
+            reload?.();
+          }}
+        >
+          <I.Send />
+          <span>
+            Brief de luni
+            <small>Trimite pe WhatsApp</small>
+          </span>
+        </button>
+        <a className="quickAction" href="/api/weekly/corbii.zip">
+          <I.Package />
+          <span>
+            Pachet săptămânal
+            <small>Descarcă pentru beneficiar</small>
+          </span>
+        </a>
+        <a className="quickAction" href="/api/reel/corbii" target="_blank" rel="noreferrer">
+          <I.Clapperboard />
+          <span>
+            Trailer 12s
+            <small>Vezi videoclipul șantierului</small>
+          </span>
+        </a>
+        <button
+          className="quickAction"
+          onClick={async () => {
+            await fetch("/api/projects/corbii/clone", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name: "Șantier nou din Corbii" }),
+            });
+            reload?.();
+          }}
+        >
+          <I.CopyPlus />
+          <span>
+            Clonează șantier
+            <small>Pornește un proiect nou similar</small>
+          </span>
+        </button>
+      </div>
       <div className="stats">
         <Stat
           icon={I.Building2}
@@ -3007,7 +3048,7 @@ function App() {
   if (!session) return <LockScreen />;
   let C =
     page === "Comandă" ? (
-      <Dashboard go={go} live={live} weather={weather} reload={reload} />
+      <Dashboard go={go} live={live} weather={weather} reload={reload} session={session} />
     ) : page === "Proiecte" ? (
       <Projects
         selected={selected}
