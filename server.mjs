@@ -2671,7 +2671,7 @@ app.post("/api/projects", (req, res, next) => {
       .replace(/[^\w]+/g, "")
       .slice(0, 24) || `p${Date.now()}`;
     db.prepare(
-      "INSERT OR REPLACE INTO site_projects(id,name,type,county,deadline,contract,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT OR REPLACE INTO site_projects(id,name,type,county,deadline,contract,currency,created_at) VALUES(?,?,?,?,?,?,?,?)",
     ).run(
       id,
       b.name,
@@ -2679,6 +2679,7 @@ app.post("/api/projects", (req, res, next) => {
       b.county || "",
       b.deadline || "",
       Number(b.contract) || 0,
+      b.currency === "EUR" ? "EUR" : "RON",
       now(),
     );
     db.prepare("INSERT OR IGNORE INTO validation_rules(project_id) VALUES(?)").run(
@@ -2821,7 +2822,7 @@ app.post("/api/projects/:id/clone", (req, res, next) => {
       .replace(/[^\w]+/g, "")
       .slice(0, 24) || `p${Date.now()}`;
     db.prepare(
-      "INSERT OR REPLACE INTO site_projects(id,name,type,county,deadline,contract,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT OR REPLACE INTO site_projects(id,name,type,county,deadline,contract,currency,created_at) VALUES(?,?,?,?,?,?,?,?)",
     ).run(
       id,
       name,
@@ -2829,6 +2830,7 @@ app.post("/api/projects/:id/clone", (req, res, next) => {
       req.body.county || projectById(source).county,
       req.body.deadline || "",
       0,
+      row("SELECT currency FROM site_projects WHERE id=?", source)?.currency || "RON",
       now(),
     );
     db.prepare("INSERT OR IGNORE INTO validation_rules(project_id) VALUES(?)").run(

@@ -61,8 +61,9 @@ const nav = [
   ["Documente", I.FileText],
   ["EXXO Brain", I.Brain],
 ];
-const fmt = (n) =>
-  new Intl.NumberFormat("ro-RO").format(Math.round(Number(n) || 0)) + " lei";
+const fmt = (n, currency = "RON") =>
+  new Intl.NumberFormat("ro-RO").format(Math.round(Number(n) || 0)) +
+  (currency === "EUR" ? " €" : " lei");
 const fmtWhen = (iso) => {
   if (!iso) return "—";
   try {
@@ -100,6 +101,7 @@ function catalog(live) {
     physical: 0,
     financial: 0,
     contract: item.contract || 0,
+    currency: item.currency || "RON",
     executed: 0,
     invoice: 0,
     paid: 0,
@@ -654,7 +656,7 @@ function Projects({ selected, setSelected, live, go }) {
           </div>
           <div>
             <small>VALOARE CONTRACT</small>
-            <strong>{fmt(p.contract)}</strong>
+            <strong>{fmt(p.contract, p.currency)}</strong>
             <span>Termen: {p.deadline}</span>
           </div>
         </div>
@@ -747,6 +749,7 @@ function Projects({ selected, setSelected, live, go }) {
                   county: f.get("county"),
                   deadline: f.get("deadline"),
                   contract: Number(f.get("contract")) || 0,
+                  currency: f.get("currency"),
                 }),
               });
               setModal(false);
@@ -775,11 +778,17 @@ function Projects({ selected, setSelected, live, go }) {
             </label>
             <label>
               Termen
-              <input name="deadline" defaultValue="2026-12-15" />
+              <input name="deadline" type="date" defaultValue="2026-12-15" required />
             </label>
             <label>
               Valoare contract
-              <input name="contract" type="number" min="0" defaultValue="0" />
+              <div className="contractValueRow">
+                <input name="contract" type="number" min="0" step="0.01" defaultValue="0" />
+                <select name="currency" defaultValue="RON">
+                  <option value="RON">Lei (RON)</option>
+                  <option value="EUR">Euro (EUR)</option>
+                </select>
+              </div>
             </label>
             <button className="primary">Salvează proiectul</button>
           </form>

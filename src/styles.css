@@ -1295,6 +1295,20 @@ label.primary input {
 .modal textarea:focus {
   border-color: var(--amber);
 }
+.contractValueRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.contractValueRow input {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+.contractValueRow select {
+  margin-top: 0;
+  flex: 0 0 auto;
+  width: auto;
+}
 .form2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

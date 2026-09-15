@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS site_projects(
   county TEXT,
   deadline TEXT,
   contract REAL DEFAULT 0,
+  currency TEXT DEFAULT 'RON',
   created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS crew_timesheets(
@@ -267,6 +268,9 @@ CREATE TABLE IF NOT EXISTS sso_assertions(
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
   if (!cols.includes("measured_z"))
     db.exec("ALTER TABLE survey_assets ADD COLUMN measured_z REAL");
+  const projectCols = db.prepare("PRAGMA table_info(site_projects)").all().map((c) => c.name);
+  if (!projectCols.includes("currency"))
+    db.exec("ALTER TABLE site_projects ADD COLUMN currency TEXT DEFAULT 'RON'");
   try {
     db.exec(
       "CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(title, body, project_id, document_id UNINDEXED)",
