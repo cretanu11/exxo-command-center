@@ -4,6 +4,7 @@ import * as I from "lucide-react";
 import "./styles.css";
 import { queueCounts, onQueueChange, flushQueues } from "./offlineQueue.js";
 import { pushSupported, getPushSubscription, enablePush, disablePush } from "./push.js";
+import InstallPrompt from "./InstallPrompt.jsx";
 const Topo = React.lazy(() => import("./Topo.jsx"));
 const Field = React.lazy(() => import("./Field.jsx"));
 
@@ -3079,6 +3080,7 @@ function App() {
         }
       />
       <main>
+        <InstallPrompt />
         {weather?.halt ? (
           <div className="mondayBanner">
             {weather.haltReason || "Oprire din cauza vremii."}

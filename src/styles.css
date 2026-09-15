@@ -693,6 +693,41 @@ body.hud-open .brainFab {
   padding: 8px 12px;
   font-weight: 700;
 }
+.installBanner {
+  margin: 12px 20px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+}
+.installBanner > svg {
+  color: var(--amber);
+  flex: none;
+}
+.installBanner > div {
+  flex: 1;
+  min-width: 0;
+}
+.installBanner strong {
+  display: block;
+  font-size: 13px;
+}
+.installBanner small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.installClose {
+  position: static;
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
 html.day {
   --bg: #eef2f4;
   --side: #f7f8f6;
