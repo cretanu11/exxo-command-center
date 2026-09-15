@@ -66,6 +66,20 @@ const nav = [
 const fmt = (n, currency = "RON") =>
   new Intl.NumberFormat("ro-RO").format(Math.round(Number(n) || 0)) +
   (currency === "EUR" ? " €" : " lei");
+// Sumă listă de proiecte pe valută — lei și euro nu se adună direct,
+// deci afișăm fiecare monedă separat în loc de un total fals.
+const fmtMixed = (list, amountKey = "contract") => {
+  const totals = {};
+  for (const p of list) {
+    const c = p.currency === "EUR" ? "EUR" : "RON";
+    totals[c] = (totals[c] || 0) + Number(p[amountKey] || 0);
+  }
+  const parts = Object.entries(totals)
+    .filter(([, v]) => v)
+    .sort(([a], [b]) => (a === "RON" ? -1 : b === "RON" ? 1 : 0))
+    .map(([c, v]) => fmt(v, c));
+  return parts.length ? parts.join(" + ") : fmt(0);
+};
 const fmtWhen = (iso) => {
   if (!iso) return "—";
   try {
@@ -699,8 +713,7 @@ function ProjectTable({ compact = false, go, live }) {
             ? "Proiecte — operațiuni în desfășurare"
             : "Portofoliu proiecte"}
           <small>
-            {list.length} șantiere · {fmt(list.reduce((s, p) => s + p.contract, 0))}{" "}
-            contractat
+            {list.length} șantiere · {fmtMixed(list)} contractat
           </small>
         </h2>
         <div className="filters">
