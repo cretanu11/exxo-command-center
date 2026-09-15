@@ -59,6 +59,7 @@ const nav = [
   ["Money Control", I.CircleDollarSign],
   ["Issues / Claims", I.TriangleAlert],
   ["Documente", I.FileText],
+  ["Echipă", I.Users],
   ["EXXO Brain", I.Brain],
 ];
 const fmt = (n, currency = "RON") =>
@@ -2226,6 +2227,178 @@ const aiContext = {
   })),
 };
 const aiSystem = `Ești EXXO Brain, asistentul operațional intern al SC Exxo Construct SRL, firmă de execuție apă-canal și infrastructură. Răspunzi exclusiv în limba română, clar, concis și orientat spre decizie. Folosește numai datele din context; nu inventa valori. Dacă informația lipsește, spune exact acest lucru. Evidențiază riscurile, banii blocați și următoarea acțiune recomandată. Context curent:\n${JSON.stringify(aiContext)}`;
+function Crew() {
+  const [accounts, setAccounts] = useState([]),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(""),
+    [form, setForm] = useState({ username: "", password: "", name: "" }),
+    [busy, setBusy] = useState(false),
+    [resetFor, setResetFor] = useState(null),
+    [resetPassword, setResetPassword] = useState("");
+  function load() {
+    setLoading(true);
+    fetch("/api/crew/accounts")
+      .then((r) => r.json())
+      .then((d) => setAccounts(d.accounts || []))
+      .finally(() => setLoading(false));
+  }
+  useEffect(load, []);
+  async function createAccount(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const r = await fetch("/api/crew/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(form),
+    });
+    const d = await r.json();
+    setBusy(false);
+    if (!r.ok) return setError(d.error || "Nu am putut crea contul.");
+    setAccounts(d.accounts);
+    setForm({ username: "", password: "", name: "" });
+  }
+  async function toggleActive(username, active) {
+    const r = await fetch(`/api/crew/accounts/${encodeURIComponent(username)}/active`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active }),
+    });
+    if (r.ok) setAccounts((await r.json()).accounts);
+  }
+  async function submitReset(e) {
+    e.preventDefault();
+    const r = await fetch(
+      `/api/crew/accounts/${encodeURIComponent(resetFor)}/password`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: resetPassword }),
+      },
+    );
+    const d = await r.json();
+    if (!r.ok) return setError(d.error || "Nu am putut reseta parola.");
+    setResetFor(null);
+    setResetPassword("");
+  }
+  return (
+    <>
+      <PageHead
+        title="Echipă"
+        sub="Conturi de teren (utilizator + parolă) pentru muncitorii care nu au SSO DEVISTIQ."
+      />
+      <div className="statementGrid">
+        <section className="panel">
+          <div className="panelTitle">
+            <h2>Cont nou</h2>
+          </div>
+          <form className="lockForm crewForm" onSubmit={createAccount}>
+            <label>
+              Nume afișat
+              <input
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder="Ex. Ion Balan"
+                required
+              />
+            </label>
+            <label>
+              Utilizator
+              <input
+                value={form.username}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, username: e.target.value.toLowerCase() }))
+                }
+                placeholder="ex. balan2"
+                autoCapitalize="none"
+                required
+              />
+            </label>
+            <label>
+              Parolă
+              <input
+                type="text"
+                value={form.password}
+                onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                required
+              />
+            </label>
+            {error ? <p className="lockErr">{error}</p> : null}
+            <button className="primary" type="submit" disabled={busy}>
+              <I.UserPlus /> {busy ? "Se creează…" : "Creează cont"}
+            </button>
+          </form>
+        </section>
+        <section className="panel">
+          <div className="panelTitle">
+            <h2>Conturi existente</h2>
+          </div>
+          {loading ? (
+            <p className="empty">Se încarcă…</p>
+          ) : !accounts.length ? (
+            <p className="empty">Niciun cont de teren încă.</p>
+          ) : (
+            <div className="crewList">
+              {accounts.map((a) => (
+                <div className="crewRow" key={a.username}>
+                  <div>
+                    <strong>{a.name}</strong>
+                    <small>@{a.username}</small>
+                  </div>
+                  <span className={a.active ? "safeText" : "danger"}>
+                    {a.active ? "Activ" : "Dezactivat"}
+                  </span>
+                  <div className="crewRowActions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setResetFor(a.username);
+                        setResetPassword("");
+                        setError("");
+                      }}
+                    >
+                      Resetează parola
+                    </button>
+                    <button
+                      type="button"
+                      className={a.active ? "secondary danger" : "secondary"}
+                      onClick={() => toggleActive(a.username, a.active ? 0 : 1)}
+                    >
+                      {a.active ? "Dezactivează" : "Activează"}
+                    </button>
+                  </div>
+                  {resetFor === a.username ? (
+                    <form className="crewReset" onSubmit={submitReset}>
+                      <input
+                        type="text"
+                        placeholder="Parolă nouă"
+                        value={resetPassword}
+                        onChange={(e) => setResetPassword(e.target.value)}
+                        required
+                        autoFocus
+                      />
+                      <button className="primary" type="submit">
+                        Salvează
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setResetFor(null)}
+                      >
+                        Renunță
+                      </button>
+                    </form>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
 function Brain() {
   const [msgs, setMsgs] = useState(
     () =>
@@ -2582,6 +2755,8 @@ function App() {
       <Issues live={live} reload={reload} list={list} />
     ) : page === "Documente" ? (
       <Documents live={live} reload={reload} list={list} />
+    ) : page === "Echipă" ? (
+      <Crew />
     ) : (
       <Brain />
     );

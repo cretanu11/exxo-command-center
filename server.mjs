@@ -46,6 +46,7 @@ import {
   projectById,
   profileChains,
   verifyPassword,
+  hashPassword,
 } from "./ops.mjs";
 import QRCode from "qrcode";
 import crypto from "node:crypto";
@@ -247,6 +248,28 @@ function clearSessionCookie(res) {
     `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
   );
 }
+const LOGIN_MAX_ATTEMPTS = 5,
+  LOGIN_WINDOW_MS = 15 * 60 * 1000,
+  loginAttempts = new Map();
+function loginRateLimited(key) {
+  const entry = loginAttempts.get(key);
+  if (!entry || Date.now() > entry.resetAt) return false;
+  return entry.count >= LOGIN_MAX_ATTEMPTS;
+}
+function recordLoginFailure(key) {
+  const entry = loginAttempts.get(key);
+  if (!entry || Date.now() > entry.resetAt) {
+    loginAttempts.set(key, { count: 1, resetAt: Date.now() + LOGIN_WINDOW_MS });
+  } else entry.count++;
+}
+function clearLoginFailures(key) {
+  loginAttempts.delete(key);
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of loginAttempts)
+    if (now > entry.resetAt) loginAttempts.delete(key);
+}, 5 * 60 * 1000).unref();
 app.use((req, res, next) => {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ")
@@ -304,6 +327,11 @@ app.get("/api/auth/sso/callback", (req, res) => {
   res.redirect(303, "/");
 });
 app.post("/api/auth/field-login", (req, res) => {
+  const rateKey = req.ip;
+  if (loginRateLimited(rateKey))
+    return res.status(429).json({
+      error: "Prea multe încercări greșite. Așteaptă câteva minute.",
+    });
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
   const account = row("SELECT * FROM crew_accounts WHERE username=?", username);
@@ -316,12 +344,15 @@ app.post("/api/auth/field-login", (req, res) => {
     account?.salt || dummySalt,
     account?.password_hash || dummyHash,
   );
-  if (!account || !valid)
+  if (!account || !valid || !account.active) {
+    recordLoginFailure(rateKey);
     return res.status(401).json({ error: "Utilizator sau parolă greșite." });
+  }
+  clearLoginFailures(rateKey);
   const token = crypto.randomBytes(24).toString("hex");
   db.prepare(
-    "INSERT INTO sessions(token,role,name,title,created_at) VALUES(?,?,?,?,?)",
-  ).run(token, "field", account.name, account.title || "Echipă teren", now());
+    "INSERT INTO sessions(token,role,name,title,username,created_at) VALUES(?,?,?,?,?,?)",
+  ).run(token, "field", account.name, account.title || "Echipă teren", account.username, now());
   setSessionCookie(res, token);
   res.json({ ok: true });
 });
@@ -349,6 +380,7 @@ const OFFICE_ONLY = [
   "/api/stock",
   "/api/import",
   "/api/projects",
+  "/api/crew",
 ];
 app.use((req, res, next) => {
   if (req.path.startsWith("/api/auth")) return next();
@@ -371,6 +403,88 @@ app.use((req, res, next) => {
   if (!allowed)
     return res.status(403).json({ error: "Cont de teren: doar șanț și jurnal." });
   next();
+});
+
+app.get("/api/crew/accounts", (_req, res) => {
+  res.json({
+    accounts: all(
+      "SELECT username,name,title,active,created_at FROM crew_accounts ORDER BY created_at DESC",
+    ),
+  });
+});
+app.post("/api/crew/accounts", (req, res, next) => {
+  try {
+    const username = String(req.body.username || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+    const name = String(req.body.name || "").trim();
+    if (!/^[a-z0-9._-]{3,32}$/.test(username))
+      return res.status(400).json({
+        error: "Utilizator invalid (3-32 caractere: litere, cifre, . _ -).",
+      });
+    if (password.length < 4)
+      return res.status(400).json({ error: "Parola trebuie să aibă minim 4 caractere." });
+    if (!name) return res.status(400).json({ error: "Numele este obligatoriu." });
+    if (row("SELECT username FROM crew_accounts WHERE username=?", username))
+      return res.status(409).json({ error: "Există deja un cont cu acest utilizator." });
+    const { salt, hash } = hashPassword(password);
+    db.prepare(
+      "INSERT INTO crew_accounts(username,password_hash,salt,name,title,active,created_at) VALUES(?,?,?,?,?,1,?)",
+    ).run(username, hash, salt, name, req.body.title || "Echipă teren", now());
+    audit("crew_account", 0, "created", username);
+    res.status(201).json({
+      accounts: all(
+        "SELECT username,name,title,active,created_at FROM crew_accounts ORDER BY created_at DESC",
+      ),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+app.post("/api/crew/accounts/:username/password", (req, res, next) => {
+  try {
+    const account = row(
+      "SELECT * FROM crew_accounts WHERE username=?",
+      req.params.username,
+    );
+    if (!account) return res.sendStatus(404);
+    const password = String(req.body.password || "");
+    if (password.length < 4)
+      return res.status(400).json({ error: "Parola trebuie să aibă minim 4 caractere." });
+    const { salt, hash } = hashPassword(password);
+    db.prepare(
+      "UPDATE crew_accounts SET password_hash=?,salt=? WHERE username=?",
+    ).run(hash, salt, account.username);
+    audit("crew_account", 0, "password_reset", account.username);
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+app.post("/api/crew/accounts/:username/active", (req, res, next) => {
+  try {
+    const account = row(
+      "SELECT * FROM crew_accounts WHERE username=?",
+      req.params.username,
+    );
+    if (!account) return res.sendStatus(404);
+    const active = req.body.active ? 1 : 0;
+    db.prepare("UPDATE crew_accounts SET active=? WHERE username=?").run(
+      active,
+      account.username,
+    );
+    if (!active)
+      db.prepare(
+        "DELETE FROM sessions WHERE role='field' AND username=?",
+      ).run(account.username);
+    audit("crew_account", 0, active ? "activated" : "deactivated", account.username);
+    res.json({
+      accounts: all(
+        "SELECT username,name,title,active,created_at FROM crew_accounts ORDER BY created_at DESC",
+      ),
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/ollama/tags", (_req, res) => {

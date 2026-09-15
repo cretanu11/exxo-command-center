@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS sessions(
   role TEXT,
   name TEXT,
   title TEXT,
+  username TEXT,
   created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS sso_assertions(
@@ -272,6 +273,7 @@ CREATE TABLE IF NOT EXISTS crew_accounts(
   salt TEXT,
   name TEXT,
   title TEXT DEFAULT 'Echipă teren',
+  active INTEGER DEFAULT 1,
   created_at TEXT
 );`);
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
@@ -280,6 +282,12 @@ CREATE TABLE IF NOT EXISTS crew_accounts(
   const projectCols = db.prepare("PRAGMA table_info(site_projects)").all().map((c) => c.name);
   if (!projectCols.includes("currency"))
     db.exec("ALTER TABLE site_projects ADD COLUMN currency TEXT DEFAULT 'RON'");
+  const crewCols = db.prepare("PRAGMA table_info(crew_accounts)").all().map((c) => c.name);
+  if (!crewCols.includes("active"))
+    db.exec("ALTER TABLE crew_accounts ADD COLUMN active INTEGER DEFAULT 1");
+  const sessionCols = db.prepare("PRAGMA table_info(sessions)").all().map((c) => c.name);
+  if (!sessionCols.includes("username"))
+    db.exec("ALTER TABLE sessions ADD COLUMN username TEXT");
   try {
     db.exec(
       "CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(title, body, project_id, document_id UNINDEXED)",
