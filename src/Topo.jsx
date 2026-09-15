@@ -217,7 +217,10 @@ function TopoMap({
             type: "raster",
             tiles: [BASE_TILES[theme] || BASE_TILES.night],
             tileSize: 256,
-            maxzoom: 18,
+            // Dark Gray returnează tile-ul-placeholder „Map data not yet
+            // available” peste nivelul 16. MapLibre face overscaling din
+            // ultimul nivel nativ, păstrând harta vizibilă la zoom 17–18.
+            maxzoom: theme === "night" ? 16 : 19,
             attribution: "Esri, OpenStreetMap",
           },
           satellite: {
