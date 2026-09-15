@@ -49,6 +49,11 @@ const empty = {
 function statusText(s) {
   return s === "validated" ? "Validat" : "De verificat";
 }
+// Cât coboară radierul la fiecare 6 m, la panta dată (%) — reper rapid
+// pentru verificat șanțul din 6 în 6 m fără calculator la fața locului.
+function dropPer6m(slopePercent) {
+  return (Number(slopePercent) * 6).toFixed(1);
+}
 function assetStatusText(status) {
   return (
     {
@@ -1149,6 +1154,10 @@ export default function Topo({
                 playDate={playDate || days.at(-1)}
                 playing={playing}
                 height={510}
+                selectedAsset={selectedAsset}
+                selectedSegmentId={selectedSegmentId}
+                onSelectAsset={selectAsset}
+                onSelectSegment={selectSegment}
               />
             </React.Suspense>
           ) : (
@@ -1282,7 +1291,7 @@ export default function Topo({
                       <small>
                         {segment.length_m.toFixed(1)} m ·{" "}
                         {segment.slope != null
-                          ? `${segment.slope.toFixed(2)}%`
+                          ? `${segment.slope.toFixed(2)}% (${dropPer6m(segment.slope)} cm / 6 m)`
                           : "pantă nedeterminată"}{" "}
                         · {segment.status === "executed" ? "executat" : "planificat"}
                       </small>
@@ -1898,7 +1907,10 @@ export default function Topo({
             </span>
             <strong>{segment.length_m.toFixed(1)} m</strong>
             <span className={segment.slope != null && segment.slope < 0.4 ? "danger" : ""}>
-              {segment.slope != null ? `${segment.slope.toFixed(2)}%` : "—"}
+              <b>{segment.slope != null ? `${segment.slope.toFixed(2)}%` : "—"}</b>
+              {segment.slope != null ? (
+                <small>{dropPer6m(segment.slope)} cm/6m</small>
+              ) : null}
             </span>
             <span>{layerTypes[segment.category]?.label || segment.category}</span>
             <span

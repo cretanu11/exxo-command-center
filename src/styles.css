@@ -669,6 +669,40 @@ body.hud-open .brainFab {
   color: var(--muted);
   max-width: 70%;
 }
+.twinPipeInfo {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  background: #101b23f2;
+  border: 1px solid var(--amber);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text);
+  min-width: 180px;
+  box-shadow: 0 14px 36px #0008;
+}
+.twinPipeInfo strong {
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+.twinPipeInfo span {
+  color: var(--muted);
+}
+.twinPipeClose {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
 .lapseDelta {
   color: var(--green);
   font-size: 11px;
