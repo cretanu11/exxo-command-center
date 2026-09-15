@@ -1562,7 +1562,7 @@ function normalizePoint(raw, projectId, importId, sourceCrs = "EPSG:3844") {
         raw.u ??
         raw.U ??
         raw.height,
-    );
+    ),
     lon,
     lat,
     warning = "";
