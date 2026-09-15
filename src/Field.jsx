@@ -3,6 +3,7 @@ import * as I from "lucide-react";
 import Excavator from "./Excavator.jsx";
 import ArCam from "./ArCam.jsx";
 import LidarCut from "./LidarCut.jsx";
+import QrScan from "./QrScan.jsx";
 import { speakRo } from "./speak.js";
 import { queueFieldPush } from "./offlineQueue.js";
 
@@ -23,11 +24,25 @@ export default function Field({ live, reload, list, weather, go }) {
     [ocr, setOcr] = useState(""),
     [mode, setMode] = useState(null);
   const recRef = useRef(null);
+  const pendingScanRef = useRef(null);
   useEffect(() => {
     fetch(`/api/topo?projectId=${projectId}`)
       .then((r) => r.json())
       .then((d) => {
         setTopo(d);
+        const pending = pendingScanRef.current;
+        if (pending) {
+          const target = (d.assets || []).find(
+            (a) => a.id === pending.assetId || a.code === pending.code,
+          );
+          pendingScanRef.current = null;
+          if (target) {
+            setAssetId(target.id);
+            setNotice(`Cămin ${target.code} găsit prin scanare.`);
+            return;
+          }
+          setNotice(`Cămin ${pending.code} negăsit în proiectul scanat.`);
+        }
         if (!assetId && d.assets?.[0]) setAssetId(d.assets[0].id);
       })
       .catch(() => {});
@@ -199,12 +214,6 @@ export default function Field({ live, reload, list, weather, go }) {
       setNotice("Link copiat: " + publicUrl);
     }
   }
-  if (!asset)
-    return (
-      <div className="fieldPage">
-        <p>Nu există cămine importate pe acest proiect.</p>
-      </div>
-    );
   if (mode === "excavator")
     return (
       <Excavator
@@ -234,6 +243,38 @@ export default function Field({ live, reload, list, weather, go }) {
         }}
       />
     );
+  if (mode === "qr")
+    return (
+      <QrScan
+        onClose={() => setMode(null)}
+        onResult={(parsed) => {
+          setMode(null);
+          if (parsed.projectId && parsed.projectId !== projectId) {
+            pendingScanRef.current = parsed;
+            setAssetId(null);
+            setProjectId(parsed.projectId);
+            setNotice(`Se încarcă proiectul pentru ${parsed.code}…`);
+            return;
+          }
+          const target = assets.find(
+            (a) => a.id === parsed.assetId || a.code === parsed.code,
+          );
+          if (target) {
+            setAssetId(target.id);
+            setNotice(`Cămin ${target.code} găsit prin scanare.`);
+          } else setNotice(`Cămin ${parsed.code} negăsit în date.`);
+        }}
+      />
+    );
+  if (!asset)
+    return (
+      <div className="fieldPage">
+        <p>Nu există cămine importate pe acest proiect.</p>
+        <button className="secondary" onClick={() => setMode("qr")}>
+          <I.QrCode /> Scanează QR
+        </button>
+      </div>
+    );
   return (
     <div className="fieldPage">
       <div className="fieldTop">
@@ -261,6 +302,9 @@ export default function Field({ live, reload, list, weather, go }) {
         </button>
         <button onClick={() => setMode("lidar")}>
           <I.Aperture /> Tăietură
+        </button>
+        <button onClick={() => setMode("qr")}>
+          <I.QrCode /> Scanează QR
         </button>
         <button onClick={shareSheet}>
           <I.Share2 /> Fișă

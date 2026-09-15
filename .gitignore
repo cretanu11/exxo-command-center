@@ -3,6 +3,7 @@ dist/
 work/data/*.sqlite
 work/data/*.sqlite-*
 work/data/uploads/
+work/data/backups/
 outputs/
 .DS_Store
 *.log

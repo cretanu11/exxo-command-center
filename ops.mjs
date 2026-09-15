@@ -342,6 +342,46 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
   }
 }
 
+const BACKUP_PREFIX = "exxo-";
+const BACKUP_SUFFIX = ".sqlite";
+function backupsDir(dataDir) {
+  const dir = path.join(dataDir, "backups");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+export function backupDatabase(db, dataDir, keep = 14) {
+  const dir = backupsDir(dataDir);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const file = path.join(dir, `${BACKUP_PREFIX}${stamp}${BACKUP_SUFFIX}`);
+  // VACUUM INTO scrie un fișier consistent chiar dacă alte cereri scriu
+  // concurent în baza vie — nu e o simplă copiere de fișier care ar putea
+  // prinde un scris pe jumătate.
+  db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`);
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith(BACKUP_SUFFIX))
+    .sort();
+  while (files.length > keep) fs.unlinkSync(path.join(dir, files.shift()));
+  return path.basename(file);
+}
+export function listBackups(dataDir) {
+  const dir = backupsDir(dataDir);
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith(BACKUP_SUFFIX))
+    .sort()
+    .reverse()
+    .map((name) => {
+      const stat = fs.statSync(path.join(dir, name));
+      return { name, size: stat.size, created_at: stat.mtime.toISOString() };
+    });
+}
+export function backupFilePath(dataDir, name) {
+  if (!/^exxo-[\w-]+\.sqlite$/.test(name)) return null;
+  const full = path.join(backupsDir(dataDir), name);
+  return fs.existsSync(full) ? full : null;
+}
+
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(String(password), salt, 64).toString("hex");

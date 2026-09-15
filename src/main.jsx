@@ -62,6 +62,7 @@ const nav = [
   ["Issues / Claims", I.TriangleAlert],
   ["Documente", I.FileText],
   ["Echipă", I.Users],
+  ["Istoric", I.History],
   ["EXXO Brain", I.Brain],
 ];
 const fmt = (n, currency = "RON") =>
@@ -552,6 +553,113 @@ function PageHead({ title, sub, action }) {
     </div>
   );
 }
+function ProgressChart({ projects }) {
+  const [projectId, setProjectId] = useState(projects[0]?.id || "corbii"),
+    [weeks, setWeeks] = useState(null),
+    [table, setTable] = useState(false),
+    [hover, setHover] = useState(null);
+  useEffect(() => {
+    fetch(`/api/progress?projectId=${projectId}`)
+      .then((r) => r.json())
+      .then((d) => setWeeks(d.weeks || []))
+      .catch(() => setWeeks([]));
+  }, [projectId]);
+  const total = (weeks || []).reduce((s, w) => s + w.ml, 0);
+  const maxMl = Math.max(1, ...(weeks || []).map((w) => w.ml));
+  const W = 640,
+    H = 160,
+    padL = 8,
+    padR = 8,
+    padB = 22,
+    padT = 10;
+  const plotW = W - padL - padR,
+    plotH = H - padT - padB;
+  const gap = 3;
+  const barW = weeks?.length ? plotW / weeks.length - gap : 0;
+  return (
+    <section className="panel progressChart">
+      <div className="panelTitle">
+        <div>
+          <h2>Progres executat</h2>
+          <small>{total.toFixed(0)} ml total · metri liniari pe săptămână</small>
+        </div>
+        <div className="progressControls">
+          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button className="secondary" onClick={() => setTable((v) => !v)}>
+            {table ? "Grafic" : "Tabel"}
+          </button>
+        </div>
+      </div>
+      {weeks === null ? (
+        <p className="empty">Se încarcă…</p>
+      ) : !weeks.length ? (
+        <p className="empty">Fără execuții înregistrate încă pentru acest proiect.</p>
+      ) : table ? (
+        <table className="progressTable">
+          <thead>
+            <tr>
+              <th>Săptămână</th>
+              <th>Ml executați</th>
+              <th>Cumulat</th>
+            </tr>
+          </thead>
+          <tbody>
+            {weeks.map((w) => (
+              <tr key={w.week}>
+                <td>{fmtWhen(w.weekStart)}</td>
+                <td>{w.ml.toFixed(1)}</td>
+                <td>{w.cumulativeMl.toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="progressSvgWrap">
+          <svg viewBox={`0 0 ${W} ${H}`} className="progressSvg" role="img">
+            <line
+              x1={padL}
+              y1={H - padB}
+              x2={W - padR}
+              y2={H - padB}
+              className="progressBaseline"
+            />
+            {weeks.map((w, i) => {
+              const h = (w.ml / maxMl) * plotH;
+              const x = padL + i * (barW + gap);
+              const y = H - padB - h;
+              return (
+                <rect
+                  key={w.week}
+                  x={x}
+                  y={y}
+                  width={Math.max(1, barW)}
+                  height={Math.max(1, h)}
+                  rx={Math.min(4, barW / 2)}
+                  className={"progressBar" + (hover === i ? " hover" : "")}
+                  onMouseEnter={() => setHover(i)}
+                  onMouseLeave={() => setHover(null)}
+                >
+                  <title>{`${fmtWhen(w.weekStart)}: ${w.ml.toFixed(1)} ml`}</title>
+                </rect>
+              );
+            })}
+          </svg>
+          {hover != null ? (
+            <div className="progressTip">
+              {fmtWhen(weeks[hover].weekStart)} · {weeks[hover].ml.toFixed(1)} ml
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
 function Dashboard({ go, live, weather, reload }) {
   const list = catalog(live);
   const openIssues = (live?.issues || []).filter(
@@ -673,6 +781,7 @@ function Dashboard({ go, live, weather, reload }) {
         />
         <Stat icon={I.Wallet} label="Facturat" value={fmt(invoiced)} />
       </div>
+      <ProgressChart projects={list} />
       <div className="dashSplit">
         <section className="panel brief">
           <div className="panelTitle">
@@ -2519,6 +2628,71 @@ function Crew() {
     </>
   );
 }
+const AUDIT_LABELS = {
+  survey_point: "Punct topo",
+  survey_asset: "Cămin",
+  asbuilt_package: "Dosar As-Built",
+  statement: "Situație",
+  issue: "Incident/Claim",
+  attachment: "Atașament",
+  crew_account: "Cont echipă",
+  backup: "Backup",
+};
+function AuditLog() {
+  const [events, setEvents] = useState([]),
+    [q, setQ] = useState(""),
+    [loading, setLoading] = useState(true),
+    [hasMore, setHasMore] = useState(true);
+  function load(reset) {
+    setLoading(true);
+    const beforeId = reset || !events.length ? "" : `&beforeId=${events.at(-1).id}`;
+    fetch(`/api/audit?limit=60${beforeId}${q ? `&q=${encodeURIComponent(q)}` : ""}`)
+      .then((r) => r.json())
+      .then((d) => {
+        setEvents((current) => (reset ? d.events : [...current, ...d.events]));
+        setHasMore((d.events || []).length === 60);
+      })
+      .finally(() => setLoading(false));
+  }
+  useEffect(() => {
+    load(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+  return (
+    <>
+      <PageHead
+        title="Istoric"
+        sub="Jurnal de audit: cine a modificat ce, când — puncte topo, situații, conturi de echipă, backup-uri."
+      />
+      <div className="docSearch">
+        <I.Search />
+        <input
+          placeholder="Caută după tip, acțiune sau detalii…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+      <section className="panel auditList">
+        {events.map((e) => (
+          <div className="auditRow" key={e.id}>
+            <span className="auditType">{AUDIT_LABELS[e.entity_type] || e.entity_type}</span>
+            <div>
+              <strong>{e.action}</strong>
+              <small>{e.details || "—"}</small>
+            </div>
+            <time>{fmtWhen(e.created_at)}</time>
+          </div>
+        ))}
+        {!events.length && !loading ? <p className="empty">Niciun eveniment încă.</p> : null}
+        {hasMore ? (
+          <button className="secondary auditMore" onClick={() => load(false)} disabled={loading}>
+            {loading ? "Se încarcă…" : "Încarcă mai vechi"}
+          </button>
+        ) : null}
+      </section>
+    </>
+  );
+}
 function Brain() {
   const [msgs, setMsgs] = useState(
     () =>
@@ -2877,6 +3051,8 @@ function App() {
       <Documents live={live} reload={reload} list={list} />
     ) : page === "Echipă" ? (
       <Crew />
+    ) : page === "Istoric" ? (
+      <AuditLog />
     ) : (
       <Brain />
     );

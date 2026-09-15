@@ -354,7 +354,8 @@ a.docRow {
 }
 .excavator,
 .arCam,
-.lidarCut {
+.lidarCut,
+.qrScan {
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -468,6 +469,24 @@ a.docRow {
   z-index: 2;
   color: #fff;
   text-shadow: 0 1px 4px #000;
+}
+.qrScan video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.qrFrame {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(64vw, 280px);
+  height: min(64vw, 280px);
+  border: 3px solid var(--amber);
+  border-radius: 18px;
+  box-shadow: 0 0 0 2000px #00000066;
+  z-index: 1;
 }
 .arStart {
   gap: 14px;
@@ -883,6 +902,120 @@ html.day .lidarCut {
   border-radius: 6px;
   color: var(--text);
   padding: 8px 10px;
+}
+.auditList {
+  padding: 6px 0;
+}
+.auditRow {
+  display: grid;
+  grid-template-columns: 130px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.auditRow:last-child {
+  border-bottom: 0;
+}
+.auditType {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--amber);
+  text-transform: uppercase;
+}
+.auditRow strong {
+  display: block;
+  font-size: 13px;
+}
+.auditRow small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.auditRow time {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.auditMore {
+  display: block;
+  width: calc(100% - 32px);
+  margin: 14px 16px;
+  justify-content: center;
+}
+.progressChart {
+  margin-bottom: 16px;
+}
+.progressControls {
+  display: flex;
+  gap: 8px;
+}
+.progressControls select {
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 11px;
+}
+.progressControls .secondary {
+  font-size: 11px;
+  padding: 8px 12px;
+}
+.progressSvgWrap {
+  position: relative;
+  padding: 6px 16px 14px;
+}
+.progressSvg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.progressBaseline {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.progressBar {
+  fill: var(--amber);
+  opacity: 0.85;
+  transition: opacity 0.15s;
+}
+.progressBar.hover {
+  opacity: 1;
+}
+.progressTip {
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  background: #101b23;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 11px;
+  color: var(--text);
+  pointer-events: none;
+  box-shadow: 0 8px 20px #0006;
+}
+.progressTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.progressTable th,
+.progressTable td {
+  text-align: left;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+.progressTable th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .pinPad {
   display: grid;

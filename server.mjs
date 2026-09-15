@@ -48,6 +48,9 @@ import {
   verifyPassword,
   hashPassword,
   configurePush,
+  backupDatabase,
+  listBackups,
+  backupFilePath,
 } from "./ops.mjs";
 import QRCode from "qrcode";
 import crypto from "node:crypto";
@@ -127,6 +130,18 @@ CREATE TABLE IF NOT EXISTS sync_operations(id INTEGER PRIMARY KEY,client_id TEXT
 ensureNetworkSchema(db);
 ensureOpsSchema(db);
 configurePush();
+try {
+  backupDatabase(db, dataDir);
+} catch (error) {
+  console.error("Backup inițial eșuat:", error);
+}
+setInterval(() => {
+  try {
+    backupDatabase(db, dataDir);
+  } catch (error) {
+    console.error("Backup programat eșuat:", error);
+  }
+}, 6 * 60 * 60 * 1000).unref();
 proj4.defs(
   "EPSG:3844",
   "+proj=sterea +lat_0=46 +lon_0=25 +k=0.99975 +x_0=500000 +y_0=500000 +ellps=krass +units=m +no_defs +type=crs",
@@ -384,6 +399,8 @@ const OFFICE_ONLY = [
   "/api/import",
   "/api/projects",
   "/api/crew",
+  "/api/backups",
+  "/api/audit",
 ];
 app.use((req, res, next) => {
   if (req.path.startsWith("/api/auth")) return next();
@@ -488,6 +505,40 @@ app.post("/api/crew/accounts/:username/active", (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+app.get("/api/audit", (req, res) => {
+  const limit = Math.min(500, Number(req.query.limit) || 100);
+  const before = Number(req.query.beforeId) || Number.MAX_SAFE_INTEGER;
+  const q = String(req.query.q || "").trim();
+  const rows = q
+    ? all(
+        `SELECT * FROM audit_events WHERE id<? AND (entity_type LIKE ? OR action LIKE ? OR details LIKE ?)
+         ORDER BY id DESC LIMIT ?`,
+        before,
+        `%${q}%`,
+        `%${q}%`,
+        `%${q}%`,
+        limit,
+      )
+    : all("SELECT * FROM audit_events WHERE id<? ORDER BY id DESC LIMIT ?", before, limit);
+  res.json({ events: rows });
+});
+app.get("/api/backups", (_req, res) => {
+  res.json({ backups: listBackups(dataDir) });
+});
+app.post("/api/backups", (_req, res, next) => {
+  try {
+    const name = backupDatabase(db, dataDir);
+    audit("backup", 0, "created", name);
+    res.status(201).json({ backups: listBackups(dataDir) });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get("/api/backups/:name", (req, res) => {
+  const file = backupFilePath(dataDir, req.params.name);
+  if (!file) return res.sendStatus(404);
+  res.download(file, req.params.name);
 });
 
 app.get("/api/ollama/tags", (_req, res) => {
@@ -2944,6 +2995,23 @@ app.post("/api/brief/send", async (req, res, next) => {
 });
 app.get("/api/supply", (req, res) => {
   res.json(supplyQueue(db, req.query.projectId || "corbii"));
+});
+app.get("/api/progress", (req, res) => {
+  const projectId = req.query.projectId || "corbii";
+  const rows = all(
+    `SELECT strftime('%Y-%W', created_at) AS week, MIN(created_at) AS weekStart,
+            COALESCE(SUM(length_m), 0) AS ml, COALESCE(SUM(value), 0) AS value
+     FROM executed_segments
+     WHERE project_id=? AND status IN ('executed','validated') AND created_at IS NOT NULL
+     GROUP BY week ORDER BY week`,
+    projectId,
+  );
+  let cumulativeMl = 0;
+  const weeks = rows.map((r) => {
+    cumulativeMl += r.ml;
+    return { ...r, cumulativeMl };
+  });
+  res.json({ weeks });
 });
 app.get("/api/fronts", (req, res) => {
   const projectId = req.query.projectId || "corbii";
