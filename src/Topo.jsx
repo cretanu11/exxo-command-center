@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import {
   BadgeCheck,
   Bot,
@@ -28,6 +29,8 @@ import {
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./topo.css";
 const Twin = React.lazy(() => import("./Twin.jsx"));
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const empty = {
   points: [],
@@ -88,6 +91,14 @@ function extendGeometryBounds(bounds, coordinates) {
   if (!Array.isArray(coordinates)) return;
   if (typeof coordinates[0] === "number") bounds.extend(coordinates);
   else coordinates.forEach((item) => extendGeometryBounds(bounds, item));
+}
+function fitFeatureCollection(map, collection) {
+  const bounds = new maplibregl.LngLatBounds();
+  for (const feature of collection.features || [])
+    extendGeometryBounds(bounds, feature.geometry?.coordinates);
+  if (bounds.isEmpty()) return false;
+  map.fitBounds(bounds, { padding: 48, maxZoom: 16.5, duration: 0 });
+  return true;
 }
 const BASE_TILES = {
   night:
@@ -200,6 +211,9 @@ function TopoMap({
     }),
     [data, visibleLayers, assets, playDate],
   );
+  const latestGeoRef = useRef(geo),
+    fittedRef = useRef(false);
+  latestGeoRef.current = geo;
   useEffect(() => {
     if (mapRef.current) return;
     const map = new maplibregl.Map({
@@ -270,7 +284,8 @@ function TopoMap({
       "top-right",
     );
     map.on("load", () => {
-      map.addSource("survey", { type: "geojson", data: geo });
+      const latestGeo = latestGeoRef.current;
+      map.addSource("survey", { type: "geojson", data: latestGeo });
       map.addLayer({
         id: "survey-lines",
         type: "line",
@@ -395,22 +410,7 @@ function TopoMap({
         })
         .catch(() => {});
       map.getCanvas().style.cursor = "crosshair";
-      if (data.geometries.length) {
-        const b = new maplibregl.LngLatBounds();
-        data.geometries.forEach((g) =>
-          extendGeometryBounds(b, g.geojson.geometry?.coordinates),
-        );
-        map.fitBounds(b, { padding: 48, maxZoom: 16.5, duration: 0 });
-      } else if (data.points.length) {
-        const b = new maplibregl.LngLatBounds();
-        data.points.forEach((p) => b.extend([p.lon, p.lat]));
-        map.fitBounds(b, { padding: 48, maxZoom: 16.5, duration: 0 });
-      } else if (assets.length) {
-        const b = new maplibregl.LngLatBounds();
-        assets.forEach((a) => a.lon && b.extend([a.lon, a.lat]));
-        if (!b.isEmpty())
-          map.fitBounds(b, { padding: 48, maxZoom: 16.5, duration: 0 });
-      }
+      fittedRef.current = fitFeatureCollection(map, latestGeo);
     });
     mapRef.current = map;
     return () => {
@@ -456,7 +456,10 @@ function TopoMap({
   }, [playDate, playing, data.segments]);
   useEffect(() => {
     const src = mapRef.current?.getSource("survey");
-    if (src) src.setData(geo);
+    if (!src) return;
+    src.setData(geo);
+    if (!fittedRef.current)
+      fittedRef.current = fitFeatureCollection(mapRef.current, geo);
   }, [geo]);
   return (
     <>
