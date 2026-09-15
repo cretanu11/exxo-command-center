@@ -47,6 +47,7 @@ import {
   profileChains,
   verifyPassword,
   hashPassword,
+  configurePush,
 } from "./ops.mjs";
 import QRCode from "qrcode";
 import crypto from "node:crypto";
@@ -80,6 +81,7 @@ const FIELD_WRITE = [
   "/api/voice",
   "/api/auth",
   "/api/sections",
+  "/api/push",
 ];
 
 const PORT = Number(process.env.PORT || 8787),
@@ -124,6 +126,7 @@ CREATE TABLE IF NOT EXISTS validation_rules(id INTEGER PRIMARY KEY,project_id TE
 CREATE TABLE IF NOT EXISTS sync_operations(id INTEGER PRIMARY KEY,client_id TEXT UNIQUE,operation TEXT,payload TEXT,status TEXT,created_at TEXT);`);
 ensureNetworkSchema(db);
 ensureOpsSchema(db);
+configurePush();
 proj4.defs(
   "EPSG:3844",
   "+proj=sterea +lat_0=46 +lon_0=25 +k=0.99975 +x_0=500000 +y_0=500000 +ellps=krass +units=m +no_defs +type=crs",
@@ -2838,6 +2841,35 @@ app.post("/api/notifications/read", (req, res) => {
     db.prepare("UPDATE notifications SET read=1 WHERE id=?").run(req.body.id);
   else db.prepare("UPDATE notifications SET read=1").run();
   res.json(state());
+});
+app.get("/api/push/vapid-key", (_req, res) => {
+  res.json({ key: process.env.VAPID_PUBLIC_KEY || "" });
+});
+app.post("/api/push/subscribe", (req, res, next) => {
+  try {
+    const sub = req.body.subscription;
+    if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth)
+      return res.status(400).json({ error: "Abonament invalid." });
+    db.prepare(
+      `INSERT INTO push_subscriptions(endpoint,p256dh,auth,username,role,created_at) VALUES(?,?,?,?,?,?)
+       ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,username=excluded.username,role=excluded.role`,
+    ).run(
+      sub.endpoint,
+      sub.keys.p256dh,
+      sub.keys.auth,
+      req.user?.username || null,
+      req.user?.role || null,
+      now(),
+    );
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+app.post("/api/push/unsubscribe", (req, res) => {
+  if (req.body.endpoint)
+    db.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").run(req.body.endpoint);
+  res.json({ ok: true });
 });
 function weekKey(date = new Date()) {
   const d = new Date(date);

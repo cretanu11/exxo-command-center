@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import * as I from "lucide-react";
 import "./styles.css";
 import { queueCounts, onQueueChange, flushQueues } from "./offlineQueue.js";
+import { pushSupported, getPushSubscription, enablePush, disablePush } from "./push.js";
 const Topo = React.lazy(() => import("./Topo.jsx"));
 const Field = React.lazy(() => import("./Field.jsx"));
 
@@ -362,6 +363,47 @@ function SyncBadge() {
     </div>
   );
 }
+function PushToggle() {
+  const [subscribed, setSubscribed] = useState(false),
+    [busy, setBusy] = useState(false),
+    [err, setErr] = useState("");
+  useEffect(() => {
+    if (!pushSupported()) return;
+    getPushSubscription().then((sub) => setSubscribed(!!sub));
+  }, []);
+  if (!pushSupported()) return null;
+  async function toggle() {
+    setBusy(true);
+    setErr("");
+    try {
+      if (subscribed) {
+        await disablePush();
+        setSubscribed(false);
+      } else {
+        await enablePush();
+        setSubscribed(true);
+      }
+    } catch (e) {
+      setErr(e.message || "A apărut o eroare.");
+    }
+    setBusy(false);
+  }
+  return (
+    <button
+      className="iconButton"
+      onClick={toggle}
+      disabled={busy}
+      title={
+        err ||
+        (subscribed
+          ? "Dezactivează notificările push"
+          : "Activează notificările push pe acest dispozitiv")
+      }
+    >
+      {subscribed ? <I.Bell /> : <I.BellOff />}
+    </button>
+  );
+}
 function Header({
   onCommand,
   onMenu,
@@ -387,6 +429,7 @@ function Header({
         <kbd>⌘ K</kbd>
       </button>
       <SyncBadge />
+      <PushToggle />
       <div className="notifyWrap">
         <button
           className="iconButton"

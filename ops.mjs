@@ -2,6 +2,39 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import PDFDocument from "pdfkit";
+import webpush from "web-push";
+
+let vapidReady = false;
+export function configurePush() {
+  if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return false;
+  webpush.setVapidDetails(
+    `mailto:${process.env.ADMIN_EMAIL || "office@exxo.ro"}`,
+    process.env.VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY,
+  );
+  vapidReady = true;
+  return true;
+}
+export async function pushToAll(db, payload) {
+  if (!vapidReady) return;
+  const subs = db.prepare("SELECT * FROM push_subscriptions").all();
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth },
+        },
+        JSON.stringify(payload),
+      );
+    } catch (error) {
+      // 404/410 = abonamentul nu mai e valid (dezinstalat, permisiune
+      // revocată); îl ștergem ca să nu mai încercăm degeaba.
+      if (error.statusCode === 404 || error.statusCode === 410)
+        db.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").run(sub.endpoint);
+    }
+  }
+}
 
 export const PROJECTS = [
   {
@@ -274,6 +307,14 @@ CREATE TABLE IF NOT EXISTS crew_accounts(
   name TEXT,
   title TEXT DEFAULT 'Echipă teren',
   active INTEGER DEFAULT 1,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  endpoint TEXT PRIMARY KEY,
+  p256dh TEXT,
+  auth TEXT,
+  username TEXT,
+  role TEXT,
   created_at TEXT
 );`);
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
@@ -664,6 +705,7 @@ export function notify(db, now, title, body, href = "") {
   db.prepare(
     "INSERT INTO notifications(title,body,href,created_at) VALUES(?,?,?,?)",
   ).run(title, body, href, now());
+  pushToAll(db, { title, body, href }).catch(() => {});
 }
 
 export function parseWhatsAppText(text) {
