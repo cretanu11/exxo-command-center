@@ -194,19 +194,93 @@ function Stat({ icon: Icon, label, value, tone }) {
   );
 }
 function LockScreen() {
+  const [tab, setTab] = useState("field"),
+    [username, setUsername] = useState(""),
+    [password, setPassword] = useState(""),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/api/auth/field-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        setError(d.error || "Autentificare eșuată.");
+        setBusy(false);
+        return;
+      }
+      window.location.reload();
+    } catch {
+      setError("Conexiune eșuată. Încearcă din nou.");
+      setBusy(false);
+    }
+  }
   return (
     <div className="lockScreen">
       <Logo />
       <h1>EXXO</h1>
-      <p>Acces securizat prin contul de administrator DEVISTIQ.</p>
-      <div className="lockRoles">
-        <span>
-          <I.ShieldCheck /> Exclusiv administrator
-        </span>
+      <div className="lockTabs">
+        <button
+          type="button"
+          className={tab === "field" ? "active" : ""}
+          onClick={() => setTab("field")}
+        >
+          Echipă teren
+        </button>
+        <button
+          type="button"
+          className={tab === "office" ? "active" : ""}
+          onClick={() => setTab("office")}
+        >
+          Administrator
+        </button>
       </div>
-      <a className="primary" href="/api/auth/login">
-        <I.LogIn /> Conectare prin DEVISTIQ
-      </a>
+      {tab === "field" ? (
+        <form className="lockForm" onSubmit={submit}>
+          <label>
+            Utilizator
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoCapitalize="none"
+              autoComplete="username"
+              required
+            />
+          </label>
+          <label>
+            Parolă
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {error ? <p className="lockErr">{error}</p> : null}
+          <button className="primary" type="submit" disabled={busy}>
+            <I.LogIn /> {busy ? "Se conectează…" : "Conectare"}
+          </button>
+        </form>
+      ) : (
+        <>
+          <p>Acces securizat prin contul de administrator DEVISTIQ.</p>
+          <div className="lockRoles">
+            <span>
+              <I.ShieldCheck /> Exclusiv administrator
+            </span>
+          </div>
+          <a className="primary" href="/api/auth/login">
+            <I.LogIn /> Conectare prin DEVISTIQ
+          </a>
+        </>
+      )}
     </div>
   );
 }

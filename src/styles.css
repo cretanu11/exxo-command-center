@@ -755,6 +755,59 @@ html.day .lidarCut {
   color: var(--red);
   font-size: 13px;
 }
+.lockTabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  background: #0b141c;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+}
+.lockTabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 16px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.lockTabs button.active {
+  background: var(--amber);
+  color: #0b1217;
+}
+.lockForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(320px, 90vw);
+}
+.lockForm label {
+  display: block;
+  text-align: left;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lockForm input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 11px 12px;
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+}
+.lockForm input:focus {
+  border-color: var(--amber);
+  outline: none;
+}
+.lockForm button {
+  justify-content: center;
+  margin-top: 4px;
+}
 .pinPad {
   display: grid;
   grid-template-columns: repeat(3, 72px);

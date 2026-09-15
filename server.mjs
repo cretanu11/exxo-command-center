@@ -45,11 +45,27 @@ import {
   notify,
   projectById,
   profileChains,
+  verifyPassword,
 } from "./ops.mjs";
 import QRCode from "qrcode";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { assetPage, trailerPage } from "./publicPages.mjs";
+
+// O eroare sincronă scăpată de Express (ex. într-un callback de stream,
+// un timer, sau înainte ca serverul să pornească) lasă procesul într-o
+// stare nedefinită — poate agăța conexiuni la nesfârșit, cum s-a
+// întâmplat cu generarea PDF-urilor. Mai sigur e să logăm complet și să
+// ieșim; docker-compose are `restart: unless-stopped`, deci procesul
+// repornește curat în loc să servească cereri dintr-o stare coruptă.
+process.on("uncaughtException", (error) => {
+  console.error("uncaughtException — oprire pentru repornire curată:", error);
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("unhandledRejection — oprire pentru repornire curată:", reason);
+  process.exit(1);
+});
 
 const FIELD_WRITE = [
   "/api/logs",
@@ -286,6 +302,28 @@ app.get("/api/auth/sso/callback", (req, res) => {
   ).run(token, "office", identity.name || identity.email, "Administrator DEVISTIQ", now());
   setSessionCookie(res, token);
   res.redirect(303, "/");
+});
+app.post("/api/auth/field-login", (req, res) => {
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
+  const account = row("SELECT * FROM crew_accounts WHERE username=?", username);
+  // Verifică mereu un hash, chiar dacă userul nu există, ca timpul de
+  // răspuns să nu dea de gol care useri sunt valizi.
+  const dummySalt = crypto.randomBytes(16).toString("hex");
+  const dummyHash = crypto.randomBytes(64).toString("hex");
+  const valid = verifyPassword(
+    password,
+    account?.salt || dummySalt,
+    account?.password_hash || dummyHash,
+  );
+  if (!account || !valid)
+    return res.status(401).json({ error: "Utilizator sau parolă greșite." });
+  const token = crypto.randomBytes(24).toString("hex");
+  db.prepare(
+    "INSERT INTO sessions(token,role,name,title,created_at) VALUES(?,?,?,?,?)",
+  ).run(token, "field", account.name, account.title || "Echipă teren", now());
+  setSessionCookie(res, token);
+  res.json({ ok: true });
 });
 app.post("/api/auth/logout", (req, res) => {
   if (req.user)

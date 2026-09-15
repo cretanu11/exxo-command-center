@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import PDFDocument from "pdfkit";
 
 export const PROJECTS = [
@@ -264,6 +265,14 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TABLE IF NOT EXISTS sso_assertions(
   jti TEXT PRIMARY KEY,
   expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crew_accounts(
+  username TEXT PRIMARY KEY,
+  password_hash TEXT,
+  salt TEXT,
+  name TEXT,
+  title TEXT DEFAULT 'Echipă teren',
+  created_at TEXT
 );`);
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
   if (!cols.includes("measured_z"))
@@ -276,6 +285,27 @@ CREATE TABLE IF NOT EXISTS sso_assertions(
       "CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(title, body, project_id, document_id UNINDEXED)",
     );
   } catch {}
+  if (!db.prepare("SELECT username FROM crew_accounts WHERE username=?").get("balan1")) {
+    const { salt, hash } = hashPassword("balan1");
+    db.prepare(
+      "INSERT INTO crew_accounts(username,password_hash,salt,name,title,created_at) VALUES(?,?,?,?,?,?)",
+    ).run("balan1", hash, salt, "Balan", "Echipă teren", new Date().toISOString());
+  }
+}
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(String(password), salt, 64).toString("hex");
+  return { salt, hash };
+}
+
+export function verifyPassword(password, salt, hash) {
+  const attempt = crypto.scryptSync(String(password || ""), salt, 64);
+  const expected = Buffer.from(hash, "hex");
+  return (
+    attempt.length === expected.length &&
+    crypto.timingSafeEqual(attempt, expected)
+  );
 }
 
 export function purgeDemo(db) {
