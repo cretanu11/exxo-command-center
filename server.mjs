@@ -255,15 +255,6 @@ app.use((req, res, next) => {
 });
 app.get("/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/auth/login", (_req, res) => {
-  // TEMP: local dev bypass for DEVISTIQ SSO, opt-in via env, remove when SSO testing resumes.
-  if (process.env.SKIP_DEVISTIQ_SSO) {
-    const token = crypto.randomBytes(24).toString("hex");
-    db.prepare(
-      "INSERT INTO sessions(token,role,name,title,created_at) VALUES(?,?,?,?,?)",
-    ).run(token, "office", "Dev Local", "Administrator (dev, fără SSO)", now());
-    setSessionCookie(res, token);
-    return res.redirect(303, "/");
-  }
   const callback = `${PUBLIC_URL}/api/auth/sso/callback`;
   res.redirect(302, `${DEVISTIQ_URL}/api/exxo-sso?return=${encodeURIComponent(callback)}`);
 });
