@@ -384,11 +384,22 @@ html.day .maplibregl-ctrl-group button {
     font-size: 9px;
   }
   .topoToolbar {
-    display: block;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
     padding: 12px;
+  }
+  .topoToolbar > label {
+    display: block;
   }
   .topoToolbar select {
     width: 100%;
+  }
+  .viewSwitch {
+    width: 100%;
+  }
+  .viewSwitch button {
+    flex: 1;
   }
   .topoStats {
     justify-content: space-between;

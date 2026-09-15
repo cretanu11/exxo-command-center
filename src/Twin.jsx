@@ -33,6 +33,8 @@ export default function Twin({
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(host.clientWidth, host.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -44,6 +46,14 @@ export default function Twin({
     scene.add(new THREE.AmbientLight(0xb8c4cc, 0.7));
     const sun = new THREE.DirectionalLight(0xffe6b0, 1.1);
     sun.position.set(80, 140, 40);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -160;
+    sun.shadow.camera.right = 160;
+    sun.shadow.camera.top = 160;
+    sun.shadow.camera.bottom = -160;
+    sun.shadow.camera.far = 400;
+    sun.shadow.bias = -0.0015;
     scene.add(sun);
     const fill = new THREE.DirectionalLight(0x4d7cff, 0.35);
     fill.position.set(-60, 40, -80);
@@ -64,6 +74,7 @@ export default function Twin({
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
+    ground.receiveShadow = true;
     scene.add(ground);
 
     const cutoff = playDate ? new Date(playDate).getTime() : Infinity;
@@ -93,12 +104,15 @@ export default function Twin({
         new THREE.MeshStandardMaterial({ color, roughness: 0.45 }),
       );
       shaft.position.set(x, depth / 2, z);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
       scene.add(shaft);
       const lid = new THREE.Mesh(
         new THREE.CylinderGeometry(0.85, 0.85, 0.12, 20),
         new THREE.MeshStandardMaterial({ color: 0xd2dae1, metalness: 0.4 }),
       );
       lid.position.set(x, depth + 0.06, z);
+      lid.castShadow = true;
       scene.add(lid);
       const sprite = makeLabel(asset.code);
       sprite.position.set(x, depth + 1.4, z);
@@ -138,6 +152,7 @@ export default function Twin({
         new THREE.Vector3(0, 1, 0),
         dir.clone().normalize(),
       );
+      pipe.castShadow = true;
       scene.add(pipe);
     }
     const path = [];

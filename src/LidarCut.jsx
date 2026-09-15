@@ -6,6 +6,7 @@ export default function LidarCut({ asset, projectId, onClose, onSaved }) {
     samples = useRef([]);
   const [scanning, setScanning] = useState(false),
     [width, setWidth] = useState(1.2),
+    [depth, setDepth] = useState(1.5),
     [notice, setNotice] = useState(
       "Ține telefonul spre fața șanțului. Start, apoi balansează mal → radier → mal.",
     ),
@@ -57,20 +58,30 @@ export default function LidarCut({ asset, projectId, onClose, onSaved }) {
   }, [preview, scanning]);
   useEffect(() => {
     if (!scanning) return;
+    const smoothing = 6;
     const onOri = (e) => {
       const gamma = e.gamma ?? 0;
       const beta = e.beta ?? 0;
-      samples.current.push({
+      const raw = {
         t: Date.now(),
         x: (gamma / 45) * (Number(width) / 2 || 0.6),
-        z: -((beta - 45) / 50) * 2.4,
-      });
+        z: -((beta - 45) / 50) * (Number(depth) || 1.5),
+      };
+      // Media alunecătoare pe ultimele câteva citiri: telefonul ținut în
+      // mână tremură vizibil mai mult decât variația reală a profilului.
+      const recent = [...samples.current.slice(-(smoothing - 1)), raw];
+      const avg = {
+        t: raw.t,
+        x: recent.reduce((s, p) => s + p.x, 0) / recent.length,
+        z: recent.reduce((s, p) => s + p.z, 0) / recent.length,
+      };
+      samples.current.push(avg);
       if (samples.current.length % 4 === 0)
         setPreview(samples.current.slice());
     };
     addEventListener("deviceorientation", onOri, true);
     return () => removeEventListener("deviceorientation", onOri, true);
-  }, [scanning, width]);
+  }, [scanning, width, depth]);
   async function start() {
     try {
       if (typeof DeviceOrientationEvent?.requestPermission === "function")
@@ -124,6 +135,15 @@ export default function LidarCut({ asset, projectId, onClose, onSaved }) {
           step="0.1"
           value={width}
           onChange={(e) => setWidth(e.target.value)}
+        />
+      </label>
+      <label>
+        Adâncime șanț (m)
+        <input
+          type="number"
+          step="0.1"
+          value={depth}
+          onChange={(e) => setDepth(e.target.value)}
         />
       </label>
       <p className="fieldNotice">{notice}</p>
