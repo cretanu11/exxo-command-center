@@ -46,19 +46,33 @@ export function nearestAsset(assets, pos) {
   }
   return best ? { asset: best, dist } : null;
 }
-export function nextAlong(asset, assets, segments) {
+export function nextAlong(asset, assets, segments, fix) {
   if (!asset) return null;
-  const out = (segments || []).find(
-    (s) =>
-      s.from_asset_id === asset.id ||
-      s.from_code === asset.code,
+  const candidates = (segments || [])
+    .map((s) => {
+      const forward = s.from_asset_id === asset.id || s.from_code === asset.code;
+      const backward = !forward && (s.to_asset_id === asset.id || s.to_code === asset.code);
+      if (!forward && !backward) return null;
+      const target = (assets || []).find(
+        (a) =>
+          a.id === (forward ? s.to_asset_id : s.from_asset_id) ||
+          a.code === (forward ? s.to_code : s.from_code),
+      );
+      return target ? { segment: s, asset: target } : null;
+    })
+    .filter(Boolean);
+  if (!candidates.length) return null;
+  const pending = candidates.filter(
+    (c) => c.segment.status !== "executed" && c.segment.status !== "validated",
   );
-  if (!out) return null;
-  const target =
-    (assets || []).find(
-      (a) => a.id === out.to_asset_id || a.code === out.to_code,
-    ) || null;
-  return { segment: out, asset: target };
+  const pool = pending.length ? pending : candidates;
+  if (pool.length === 1 || !fix) return pool[0];
+  return pool.reduce((best, c) =>
+    haversine(fix, { lat: c.asset.lat, lon: c.asset.lon }) <
+    haversine(fix, { lat: best.asset.lat, lon: best.asset.lon })
+      ? c
+      : best,
+  );
 }
 export function crossTrack(pos, a, b) {
   if (!pos || !a || !b) return null;

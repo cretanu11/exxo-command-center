@@ -34,7 +34,7 @@ export default function Excavator({ assets = [], segments = [], onClose }) {
   }, []);
   const hit = fix ? nearestAsset(assets, fix) : null;
   const here = hit?.asset;
-  const nxt = nextAlong(here, assets, segments);
+  const nxt = nextAlong(here, assets, segments, fix);
   const to = nxt?.asset;
   const distNext =
     fix && to ? haversine(fix, { lat: to.lat, lon: to.lon }) : hit?.dist;

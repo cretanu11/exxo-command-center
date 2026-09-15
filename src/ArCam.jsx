@@ -7,45 +7,31 @@ const FOV = 58;
 export default function ArCam({ assets = [], segments = [], onClose }) {
   const videoRef = useRef(null),
     canvasRef = useRef(null),
-    state = useRef({ heading: 0, pos: null });
-  const [ready, setReady] = useState(false),
-    [msg, setMsg] = useState("Permite camera și busola.");
+    streamRef = useRef(null),
+    state = useRef({ heading: 0, pos: null, frontFacing: false, absoluteSeen: false });
+  const [started, setStarted] = useState(false),
+    [ready, setReady] = useState(false),
+    [msg, setMsg] = useState("");
+
   useEffect(() => {
     document.body.classList.add("hud-open");
-    let stream,
-      frame,
-      dead = false;
-    async function boot() {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" } },
-          audio: false,
-        });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-        setReady(true);
-        setMsg("");
-      } catch {
-        setMsg("Camera nu e disponibilă.");
-      }
-      const orient = async () => {
-        try {
-          if (typeof DeviceOrientationEvent?.requestPermission === "function")
-            await DeviceOrientationEvent.requestPermission();
-        } catch {}
-      };
-      await orient();
-    }
-    boot();
+    let frame,
+      dead = false,
+      geoId;
     const onOri = (e) => {
+      const h = headingFromEvent(e);
+      if (h != null) {
+        state.current.absoluteSeen = true;
+        state.current.heading = h;
+      }
+    };
+    const onOriFallback = (e) => {
+      if (state.current.absoluteSeen && e.absolute !== true) return;
       const h = headingFromEvent(e);
       if (h != null) state.current.heading = h;
     };
-    addEventListener("deviceorientation", onOri, true);
     addEventListener("deviceorientationabsolute", onOri, true);
-    let geoId;
+    addEventListener("deviceorientation", onOriFallback, true);
     if (navigator.geolocation)
       geoId = navigator.geolocation.watchPosition(
         (p) => {
@@ -67,7 +53,11 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
         const ctx = canvas.getContext("2d");
         ctx.clearRect(0, 0, w, h);
         const pos = state.current.pos;
-        const head = state.current.heading;
+        // Camera față privește opus direcției fizice a telefonului:
+        // rotim axul de referință cu 180° ca markerele să rămână corecte.
+        const head = state.current.frontFacing
+          ? (state.current.heading + 180) % 360
+          : state.current.heading;
         ctx.strokeStyle = "rgba(249,187,54,0.85)";
         ctx.fillStyle = "#f9bb36";
         ctx.font = `${13 * devicePixelRatio}px Manrope, sans-serif`;
@@ -125,9 +115,7 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
         ctx.stroke();
         ctx.fillStyle = "#f3f5f6";
         ctx.fillText(
-          pos
-            ? `${head.toFixed(0)}°`
-            : "Aștept GPS…",
+          pos ? `${head.toFixed(0)}°` : "Aștept GPS…",
           w / 2,
           28 * devicePixelRatio,
         );
@@ -139,13 +127,73 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
     return () => {
       dead = true;
       cancelAnimationFrame(frame);
-      removeEventListener("deviceorientation", onOri, true);
       removeEventListener("deviceorientationabsolute", onOri, true);
+      removeEventListener("deviceorientation", onOriFallback, true);
       if (geoId) navigator.geolocation.clearWatch(geoId);
-      stream?.getTracks().forEach((t) => t.stop());
+      streamRef.current?.getTracks().forEach((t) => t.stop());
       document.body.classList.remove("hud-open");
     };
   }, [assets, segments]);
+
+  async function start() {
+    // Trebuie apelat sincron, direct dintr-un tap: pe iOS,
+    // requestPermission() e ignorat/respins dacă rulează în afara
+    // stivei unui gest al utilizatorului (ex. într-un useEffect la montare).
+    setStarted(true);
+    try {
+      if (typeof DeviceOrientationEvent?.requestPermission === "function") {
+        const result = await DeviceOrientationEvent.requestPermission();
+        if (result !== "granted")
+          setMsg("Busola a fost refuzată — axul nu poate fi aliniat corect.");
+      }
+    } catch {
+      setMsg("Busola a fost refuzată — axul nu poate fi aliniat corect.");
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: "environment" } },
+        audio: false,
+      });
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+      } catch {
+        setMsg("Camera nu e disponibilă.");
+        return;
+      }
+    }
+    // Dacă nu s-a putut obține camera spate, folosim camera față dar
+    // corectăm direcția: ea privește invers față de convenția axului.
+    state.current.frontFacing =
+      stream.getVideoTracks()[0]?.getSettings?.().facingMode === "user";
+    streamRef.current = stream;
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+    }
+    setReady(true);
+  }
+
+  if (!started)
+    return (
+      <div className="arCam arStart">
+        <button className="hudClose" onClick={onClose}>
+          <I.X />
+        </button>
+        <I.Compass size={40} />
+        <p className="arHint">
+          Ax DXF peste camera live. Are nevoie de acces la cameră și busolă.
+        </p>
+        <button className="primary" onClick={start}>
+          Pornește AR
+        </button>
+        {msg ? <p className="arHint">{msg}</p> : null}
+      </div>
+    );
   return (
     <div className="arCam">
       <video ref={videoRef} playsInline muted autoPlay />
@@ -153,9 +201,7 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
       <button className="hudClose" onClick={onClose}>
         <I.X />
       </button>
-      <p className="arHint">
-        {ready ? "Ax DXF peste camera live" : msg}
-      </p>
+      <p className="arHint">{ready ? "Ax DXF peste camera live" : msg}</p>
     </div>
   );
 }
