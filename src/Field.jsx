@@ -4,6 +4,7 @@ import Excavator from "./Excavator.jsx";
 import ArCam from "./ArCam.jsx";
 import LidarCut from "./LidarCut.jsx";
 import { speakRo } from "./speak.js";
+import { queueFieldPush } from "./offlineQueue.js";
 
 const checks = [
   ["excavation", "Săpătură și strat suport"],
@@ -80,9 +81,7 @@ export default function Field({ live, reload, list, weather, go }) {
       setTopo(await r.json());
       reload?.();
     } catch {
-      const q = JSON.parse(localStorage.getItem("exxo-field-queue") || "[]");
-      q.push({ type: "hidden", body });
-      localStorage.setItem("exxo-field-queue", JSON.stringify(q));
+      queueFieldPush({ type: "hidden", body });
       setNotice("Salvat offline. Se trimite când revine semnalul.");
     }
   }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as I from "lucide-react";
 import "./styles.css";
+import { queueCounts, onQueueChange, flushQueues } from "./offlineQueue.js";
 const Topo = React.lazy(() => import("./Topo.jsx"));
 const Field = React.lazy(() => import("./Field.jsx"));
 
@@ -285,6 +286,68 @@ function LockScreen() {
     </div>
   );
 }
+function SyncBadge() {
+  const [counts, setCounts] = useState(() => queueCounts());
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const busyRef = React.useRef(false);
+  async function sync() {
+    if (busyRef.current || !navigator.onLine) return;
+    busyRef.current = true;
+    setBusy(true);
+    setNote("");
+    const r = await flushQueues();
+    setCounts(queueCounts());
+    busyRef.current = false;
+    setBusy(false);
+    if (r.failed) setNote("Unele operații nu s-au putut trimite încă.");
+    else if (r.topoSynced || r.fieldSynced)
+      setNote(`Sincronizat: ${r.topoSynced + r.fieldSynced} operații.`);
+    else setNote("Nimic de sincronizat.");
+  }
+  useEffect(() => {
+    const onChange = () => {
+      setCounts(queueCounts());
+      sync();
+    };
+    if (queueCounts().total) sync();
+    return onQueueChange(onChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!counts.total && !open) return null;
+  return (
+    <div className="notifyWrap">
+      <button
+        className="iconButton"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Sincronizare offline"
+        title="Operații nesincronizate"
+      >
+        <I.CloudOff />
+        {counts.total ? <b>{counts.total}</b> : null}
+      </button>
+      {open ? (
+        <div className="notifyPanel syncPanel">
+          <div className="notifyHead">
+            <strong>Sincronizare offline</strong>
+          </div>
+          <div className="syncBody">
+            <p>
+              {counts.total
+                ? `${counts.total} operații salvate local (${counts.topo} puncte topo, ${counts.field} bife șantier), în așteptare de semnal.`
+                : "Totul e sincronizat."}
+            </p>
+            {note ? <p className="lockErr">{note}</p> : null}
+            <button className="primary" onClick={sync} disabled={busy || !counts.total}>
+              <I.RefreshCw /> {busy ? "Se sincronizează…" : "Sincronizează acum"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 function Header({
   onCommand,
   onMenu,
@@ -309,6 +372,7 @@ function Header({
         <span>Caută proiecte, documente sau întreabă EXXO Brain…</span>
         <kbd>⌘ K</kbd>
       </button>
+      <SyncBadge />
       <div className="notifyWrap">
         <button
           className="iconButton"

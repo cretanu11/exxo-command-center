@@ -28,6 +28,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
+import { queueTopoPush } from "./offlineQueue.js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./topo.css";
 const Twin = React.lazy(() => import("./Twin.jsx"));
@@ -801,9 +802,7 @@ export default function Topo({
           await load();
           setNotice("Punct capturat și sincronizat.");
         } catch {
-          const q = JSON.parse(localStorage.getItem("exxo-topo-queue") || "[]");
-          q.push({ clientId: crypto.randomUUID(), payload });
-          localStorage.setItem("exxo-topo-queue", JSON.stringify(q));
+          queueTopoPush({ clientId: crypto.randomUUID(), payload });
           setNotice("Punct salvat offline; va fi sincronizat automat.");
         }
       },

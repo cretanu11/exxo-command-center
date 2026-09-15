@@ -232,6 +232,18 @@ header {
 .notifyPanel > button.read {
   opacity: 0.55;
 }
+.syncBody {
+  padding: 12px;
+}
+.syncBody p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+.syncBody .primary {
+  width: 100%;
+  justify-content: center;
+}
 .photoUpload,
 label.upload {
   cursor: pointer;
