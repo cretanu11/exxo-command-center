@@ -1033,26 +1033,20 @@ app.get("/api/statements/:id/export.xlsx", async (req, res, next) => {
 });
 function makePdf(res, s, appendix = false) {
   const doc = new PDFDocument({ size: "A4", margin: 45 });
-  doc
-    .registerFont("Exxo", "/System/Library/Fonts/Supplemental/Arial.ttf")
-    .registerFont(
-      "ExxoBold",
-      "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-    )
-    .font("Exxo");
+  doc.font("Helvetica");
   res.set({
     "Content-Type": "application/pdf",
     "Content-Disposition": `attachment; filename="${appendix ? "anexa" : "situatie"}-${s.id}.pdf"`,
   });
   doc.pipe(res);
   doc
-    .font("ExxoBold")
+    .font("Helvetica-Bold")
     .fontSize(18)
     .text("EXXO CONSTRUCT", { characterSpacing: 2 })
     .moveDown(0.3)
     .fontSize(14)
     .text(appendix ? "Anexă trasabilitate" : "Situație de lucrări")
-    .font("Exxo")
+    .font("Helvetica")
     .fontSize(9)
     .fillColor("#555")
     .text(
@@ -1068,10 +1062,10 @@ function makePdf(res, s, appendix = false) {
     );
     for (const l of logs)
       doc
-        .font("ExxoBold")
+        .font("Helvetica-Bold")
         .fontSize(11)
         .text(`${l.work_date} — ${l.team}`)
-        .font("Exxo")
+        .font("Helvetica")
         .fontSize(9)
         .fillColor("#555")
         .text(`${l.equipment}\n${l.notes}`)
@@ -1081,19 +1075,19 @@ function makePdf(res, s, appendix = false) {
     if (claims.length) {
       doc
         .addPage()
-        .font("ExxoBold")
+        .font("Helvetica-Bold")
         .fontSize(14)
         .text("Claims excluse din situație")
         .moveDown();
       for (const c of claims)
         doc
-          .font("Exxo")
+          .font("Helvetica")
           .fontSize(10)
           .text(`${c.title}: ${c.quantity} ${c.unit} — ${c.reason}`)
           .moveDown(0.5);
     }
   } else {
-    doc.font("Exxo").fontSize(8);
+    doc.font("Helvetica").fontSize(8);
     for (const [n, l] of s.lines.entries()) {
       doc
         .fillColor(n % 2 ? "#555" : "#111")
@@ -1106,11 +1100,11 @@ function makePdf(res, s, appendix = false) {
     doc
       .moveDown()
       .fillColor("#111")
-      .font("ExxoBold")
+      .font("Helvetica-Bold")
       .fontSize(13)
       .text(`TOTAL: ${s.total.toFixed(2)} lei`, { align: "right" })
       .moveDown(3)
-      .font("Exxo")
+      .font("Helvetica")
       .fontSize(9)
       .text("Administrator: ____________________", { align: "right" });
   }
@@ -2100,25 +2094,20 @@ async function topoWorkbook(projectId) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 function topoPdf(projectId, points) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const chunks = [],
       doc = new PDFDocument({ size: "A4", margin: 42 });
-    doc
-      .registerFont("Exxo", "/System/Library/Fonts/Supplemental/Arial.ttf")
-      .registerFont(
-        "ExxoBold",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-      )
-      .font("Exxo");
+    doc.font("Helvetica");
     doc.on("data", (c) => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
     doc
-      .font("ExxoBold")
+      .font("Helvetica-Bold")
       .fontSize(18)
       .text("EXXO CONSTRUCT")
       .fontSize(14)
       .text("Registru As-Built")
-      .font("Exxo")
+      .font("Helvetica")
       .fontSize(9)
       .fillColor("#555")
       .text(`Proiect: ${projectId} · ${points.length} puncte`)
@@ -2215,6 +2204,7 @@ app.get("/api/topo/package/:projectId.zip", async (req, res, next) => {
       `${points.length} puncte, ${warnings} avertizări`,
     );
   } catch (e) {
+    if (res.headersSent) return res.destroy(e);
     next(e);
   }
 });
@@ -3191,6 +3181,7 @@ app.get("/api/topo/hidden-work/:projectId/:code.pdf", (req, res, next) => {
 });
 app.use((err, req, res, next) => {
   console.error(err);
+  if (res.headersSent) return res.destroy(err);
   res
     .status(err.status || 500)
     .json({ error: err.message || "Eroare internă" });

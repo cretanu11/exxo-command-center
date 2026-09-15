@@ -621,24 +621,16 @@ export function parseWhatsAppText(text) {
   return messages;
 }
 
-function arial() {
-  return "/System/Library/Fonts/Supplemental/Arial.ttf";
-}
-function arialBold() {
-  return "/System/Library/Fonts/Supplemental/Arial Bold.ttf";
-}
-
 export function writeSimplePdf(res, filename, title, lines) {
   const doc = new PDFDocument({ size: "A4", margin: 45 });
-  doc.registerFont("Exxo", arial()).registerFont("ExxoBold", arialBold());
   res.set({
     "Content-Type": "application/pdf",
     "Content-Disposition": `attachment; filename="${filename}"`,
   });
   doc.pipe(res);
-  doc.font("ExxoBold").fontSize(18).text("EXXO CONSTRUCT");
+  doc.font("Helvetica-Bold").fontSize(18).text("EXXO CONSTRUCT");
   doc.fontSize(13).text(title).moveDown(0.4);
-  doc.font("Exxo").fontSize(10).fillColor("#333");
+  doc.font("Helvetica").fontSize(10).fillColor("#333");
   for (const line of lines) {
     doc.text(String(line)).moveDown(0.25);
   }
