@@ -79,17 +79,43 @@ function pairNearest(left, right, maxDist, distFn) {
     }),
   );
   candidates.sort((a, b) => a.d - b.d);
-  const usedL = new Set(),
-    usedR = new Set(),
+  const usedL = new Map(),
+    usedR = new Map(),
     pairs = [];
   for (const c of candidates) {
     if (usedL.has(c.i) || usedR.has(c.j)) continue;
-    usedL.add(c.i);
-    usedR.add(c.j);
-    pairs.push({ left: left[c.i], right: right[c.j], dist: c.d });
+    usedL.set(c.i, pairs.length);
+    usedR.set(c.j, pairs.length);
+    pairs.push({ i: c.i, j: c.j, left: left[c.i], right: right[c.j], dist: c.d });
   }
-  return { pairs, usedL, usedR };
+  // Greedy-ul de mai sus e doar o aproximare: în ciorchini dese (mai multe
+  // cămine apropiate între ele) poate fura simbolul care aparține de fapt
+  // altei etichete. O trecere 2-opt încearcă să schimbe perechile două
+  // câte două — dacă schimbul scade distanța totală și rămâne în raza
+  // permisă, îl aplică. Se oprește când nu mai găsește nicio îmbunătățire.
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let a = 0; a < pairs.length; a++) {
+      for (let b = a + 1; b < pairs.length; b++) {
+        const d1 = distFn(pairs[a].left, pairs[b].right);
+        const d2 = distFn(pairs[b].left, pairs[a].right);
+        if (d1 > maxDist || d2 > maxDist) continue;
+        if (d1 + d2 + 1e-9 < pairs[a].dist + pairs[b].dist) {
+          const rightA = pairs[a].right,
+            jA = pairs[a].j;
+          pairs[a] = { ...pairs[a], right: pairs[b].right, j: pairs[b].j, dist: d1 };
+          pairs[b] = { ...pairs[b], right: rightA, j: jA, dist: d2 };
+          improved = true;
+        }
+      }
+    }
+  }
+  return { pairs, usedL: new Set(usedL.keys()), usedR: new Set(pairs.map((p) => p.j)) };
 }
+
+const LABEL_CONFLICT_M = 1;
+const LABEL_SNAP2_M = 60;
 
 export function extractDxfPlan(buffer) {
   const entities = scanDxfEntities(buffer.toString("utf8"));
@@ -99,7 +125,7 @@ export function extractDxfPlan(buffer) {
       e.name === "*U76" &&
       IN_PLAN(e.x, e.y),
   );
-  const labels = [];
+  const rawLabels = [];
   const seen = new Set();
   for (const e of entities) {
     if (!["TEXT", "MTEXT"].includes(e.type) || !IN_PLAN(e.x, e.y)) continue;
@@ -110,14 +136,34 @@ export function extractDxfPlan(buffer) {
     const key = `${code}|${e.x.toFixed(2)}|${e.y.toFixed(2)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    labels.push({ code, x: e.x, y: e.y, layer: e.layer });
+    rawLabels.push({ code, x: e.x, y: e.y, layer: e.layer });
   }
-  const { pairs, usedL, usedR } = pairNearest(
-    labels,
-    symbols,
-    LABEL_SNAP_M,
-    (a, b) => Math.hypot(a.x - b.x, a.y - b.y),
-  );
+  // Desenele reale au uneori etichete vechi lăsate în urmă lipite exact
+  // peste alta nouă (ex. un cămin renumerotat CP12 → CP14 fără ștergerea
+  // textului CP12 original). Nu putem ști care e cea corectă din geometrie
+  // — mai bine excludem ambele din potrivirea automată (simbolul rămâne
+  // ca "indicativ nedetectat", de completat manual) decât să lipim un
+  // indicativ greșit, ales practic la întâmplare, pe un cămin real.
+  const groups = [];
+  for (const label of rawLabels) {
+    const group = groups.find(
+      (g) => Math.hypot(g.x - label.x, g.y - label.y) < LABEL_CONFLICT_M,
+    );
+    if (group) group.items.push(label);
+    else groups.push({ x: label.x, y: label.y, items: [label] });
+  }
+  const labels = [];
+  const labelConflicts = [];
+  for (const group of groups) {
+    const codes = [...new Set(group.items.map((i) => i.code))];
+    if (codes.length > 1) {
+      labelConflicts.push({ codes, x: group.x, y: group.y });
+      continue;
+    }
+    labels.push(group.items[0]);
+  }
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const { pairs, usedL, usedR } = pairNearest(labels, symbols, LABEL_SNAP_M, dist);
   const assets = [];
   for (const { left, right } of pairs) {
     assets.push({
@@ -131,8 +177,48 @@ export function extractDxfPlan(buffer) {
       source: "Bloc DXF *U76 + indicativ",
     });
   }
-  labels.forEach((label, i) => {
-    if (usedL.has(i)) return;
+  // Ce a rămas nepotrivit la raza strânsă (22 m) încearcă o a doua trecere,
+  // mai permisivă, doar între ce a rămas — mult mai fiabil decât să
+  // renunțăm la simbol (cămin "pierdut") sau să folosim poziția etichetei
+  // ca poziție a căminului (poate fi la câțiva metri de simbolul real).
+  const leftoverLabels = labels.filter((_, i) => !usedL.has(i));
+  const leftoverSymbols = symbols.filter((_, i) => !usedR.has(i));
+  const { pairs: pairs2, usedL: usedL2, usedR: usedR2 } = pairNearest(
+    leftoverLabels,
+    leftoverSymbols,
+    LABEL_SNAP2_M,
+    dist,
+  );
+  for (const { left, right } of pairs2) {
+    assets.push({
+      code: left.code,
+      type: left.code.startsWith("CM") ? "Cămin menajer" : "Cămin pluvial",
+      layer: right.layer || left.layer || "IS-canalizare",
+      x: right.x,
+      y: right.y,
+      cover: null,
+      invert: null,
+      source: "Bloc DXF *U76 + indicativ (potrivire extinsă, verifică poziția)",
+    });
+  }
+  // Simbol fără nicio etichetă în apropiere, chiar și după a doua trecere:
+  // îl păstrăm tot — poziția reală a căminului e cunoscută din bloc, doar
+  // indicativul lipsește — în loc să dispară complet din import.
+  leftoverSymbols.forEach((sym, i) => {
+    if (usedR2.has(i)) return;
+    assets.push({
+      code: `CĂMIN-DXF-${assets.length + 1}`,
+      type: "Cămin (indicativ nedetectat)",
+      layer: sym.layer || "IS-canalizare",
+      x: sym.x,
+      y: sym.y,
+      cover: null,
+      invert: null,
+      source: "Bloc DXF *U76 fără indicativ apropiat — completează manual",
+    });
+  });
+  leftoverLabels.forEach((label, i) => {
+    if (usedL2.has(i)) return;
     assets.push({
       code: label.code,
       type: label.code.startsWith("CM") ? "Cămin menajer" : "Cămin pluvial",
@@ -141,7 +227,7 @@ export function extractDxfPlan(buffer) {
       y: label.y,
       cover: null,
       invert: null,
-      source: "Indicativ DXF (fără bloc în 22 m)",
+      source: "Indicativ DXF fără bloc apropiat — poziție aproximativă din etichetă",
     });
   });
   const elevations = [];
@@ -171,6 +257,7 @@ export function extractDxfPlan(buffer) {
     labels: labels.length,
     symbols: symbols.length,
     matchedElevations: elevPairs.length,
+    labelConflicts,
   };
 }
 

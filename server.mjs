@@ -2175,6 +2175,15 @@ app.post("/api/topo/import", upload.single("file"), async (req, res, next) => {
         `${clash.distance.toFixed(2)} m`,
         "Issues / Claims",
       );
+    const labelConflicts = parsed.dxfMeta?.labelConflicts || [];
+    for (const conflict of labelConflicts)
+      notify(
+        db,
+        now,
+        "Indicativ ambiguu în DXF",
+        `${conflict.codes.join(" / ")} — etichete suprapuse pe același cămin în plan; codul nu a fost asignat automat, completează manual.`,
+        "Topo & As-Built",
+      );
     audit(
       "survey_import",
       imp.lastInsertRowid,
@@ -2189,6 +2198,7 @@ app.post("/api/topo/import", upload.single("file"), async (req, res, next) => {
       importedSegments: network.segments,
       slopeAlarms: alarms.alarms || [],
       utilityConflicts: clashes.conflicts || [],
+      labelConflicts,
       warnings,
       ...topoState(projectId),
     });
