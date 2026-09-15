@@ -25,6 +25,8 @@ import {
   Waypoints,
   CloudRain,
   Share2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./topo.css";
@@ -121,7 +123,8 @@ function TopoMap({
 }) {
   const el = useRef(null),
     mapRef = useRef(null),
-    radarRef = useRef(radar);
+    radarRef = useRef(radar),
+    [weatherOpen, setWeatherOpen] = useState(false);
   radarRef.current = radar;
   const geo = useMemo(
     () => ({
@@ -464,19 +467,36 @@ function TopoMap({
   return (
     <>
       <div className="topoMap" ref={el} />
-      <div className={"mapWeather" + (weather?.halt ? " halt" : "")}>
+      <div
+        className={
+          "mapWeather" +
+          (weather?.halt ? " halt" : "") +
+          (weatherOpen ? "" : " collapsed")
+        }
+        onClick={() => setWeatherOpen((value) => !value)}
+        role="button"
+        tabIndex={0}
+      >
         <CloudRain />
-        <div>
+        {weatherOpen ? (
+          <div>
+            <strong>
+              {weather?.summary || (radar ? "Radar ploaie pornit" : "Radar oprit")}
+            </strong>
+            <small>
+              {weather?.haltReason ||
+                (radar
+                  ? "Ploaia e peste rețea · zoom până la 18"
+                  : "Bifează Radar ploaie în straturi")}
+            </small>
+          </div>
+        ) : (
           <strong>
-            {weather?.summary || (radar ? "Radar ploaie pornit" : "Radar oprit")}
+            {weather?.temperature != null
+              ? `${Math.round(weather.temperature)}°C`
+              : weather?.summary || "Meteo"}
           </strong>
-          <small>
-            {weather?.haltReason ||
-              (radar
-                ? "Ploaia e peste rețea · zoom până la 18"
-                : "Bifează Radar ploaie în straturi")}
-          </small>
-        </div>
+        )}
       </div>
     </>
   );
@@ -505,6 +525,7 @@ export default function Topo({
     [selectedSegmentId, setSelectedSegmentId] = useState(null),
     [satellite, setSatellite] = useState(false),
     [radar, setRadar] = useState(true),
+    [layersOpen, setLayersOpen] = useState(false),
     [wx, setWx] = useState(null),
     [tab, setTab] = useState("book"),
     [view, setView] = useState(initialView),
@@ -1059,57 +1080,65 @@ export default function Topo({
             </span>
             <small>EPSG:3844 → WGS84 · planificat vs executat</small>
           </div>
-          <div className="layerControl">
-            <strong>
+          <div className={"layerControl" + (layersOpen ? "" : " collapsed")}>
+            <strong
+              className="layerControlToggle"
+              onClick={() => setLayersOpen((value) => !value)}
+            >
               <Layers3 /> Straturi hartă
+              {layersOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </strong>
-            <label>
-              <input
-                type="checkbox"
-                checked={satellite}
-                onChange={() => setSatellite((value) => !value)}
-              />
-              <i style={{ background: "#6aa84f" }} /> Ortofoto satelit
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={radar}
-                onChange={() => setRadar((value) => !value)}
-              />
-              <i style={{ background: "#3b9dff" }} />
-              <CloudRain size={12} /> Radar ploaie
-            </label>
-            {Object.entries(overlayTypes).map(([key, meta]) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={visibleLayers[key]}
-                  onChange={() =>
-                    setVisibleLayers((state) => ({
-                      ...state,
-                      [key]: !state[key],
-                    }))
-                  }
-                />
-                <i style={{ background: meta.color }} /> {meta.label}
-              </label>
-            ))}
-            {Object.entries(layerTypes).map(([key, meta]) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={visibleLayers[key]}
-                  onChange={() =>
-                    setVisibleLayers((state) => ({
-                      ...state,
-                      [key]: !state[key],
-                    }))
-                  }
-                />
-                <i style={{ background: meta.color }} /> {meta.label}
-              </label>
-            ))}
+            {layersOpen ? (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={satellite}
+                    onChange={() => setSatellite((value) => !value)}
+                  />
+                  <i style={{ background: "#6aa84f" }} /> Ortofoto satelit
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={radar}
+                    onChange={() => setRadar((value) => !value)}
+                  />
+                  <i style={{ background: "#3b9dff" }} />
+                  <CloudRain size={12} /> Radar ploaie
+                </label>
+                {Object.entries(overlayTypes).map(([key, meta]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={visibleLayers[key]}
+                      onChange={() =>
+                        setVisibleLayers((state) => ({
+                          ...state,
+                          [key]: !state[key],
+                        }))
+                      }
+                    />
+                    <i style={{ background: meta.color }} /> {meta.label}
+                  </label>
+                ))}
+                {Object.entries(layerTypes).map(([key, meta]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={visibleLayers[key]}
+                      onChange={() =>
+                        setVisibleLayers((state) => ({
+                          ...state,
+                          [key]: !state[key],
+                        }))
+                      }
+                    />
+                    <i style={{ background: meta.color }} /> {meta.label}
+                  </label>
+                ))}
+              </>
+            ) : null}
           </div>
           {view === "twin" ? (
             <React.Suspense

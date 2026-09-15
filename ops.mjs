@@ -480,30 +480,50 @@ export function searchRag(db, query, limit = 8) {
     .all(like, like, limit);
 }
 
+const weatherCache = new Map();
+
 export async function fetchWeather(projectId) {
-  const project = projectById(projectId);
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${project.lat}&longitude=${project.lon}&current=temperature_2m,weather_code,wind_speed_10m,precipitation&timezone=Europe%2FBucharest`;
-  const response = await fetch(url);
-  if (!response.ok) throw Error("Serviciul meteo nu răspunde.");
-  const data = await response.json();
-  const current = data.current || {};
-  return {
-    projectId,
-    temperature: current.temperature_2m,
-    weatherCode: current.weather_code,
-    windspeed: current.wind_speed_10m,
-    precipitation: current.precipitation,
-    summary: weatherText(current.weather_code, current.temperature_2m),
-    time: current.time,
-    halt:
-      Number(current.precipitation) >= 8 || Number(current.weather_code) >= 95,
-    haltReason:
-      Number(current.weather_code) >= 95
-        ? "Furtună — nu se astupă / nu se toarnă"
-        : Number(current.precipitation) >= 8
-          ? `Ploaie ${current.precipitation} mm — oprire astupare`
-          : "",
-  };
+  const cached = weatherCache.get(projectId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.value;
+  try {
+    const project = projectById(projectId);
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${project.lat}&longitude=${project.lon}&current=temperature_2m,weather_code,wind_speed_10m,precipitation&timezone=Europe%2FBucharest`;
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw Error("Serviciul meteo nu răspunde.");
+    const data = await response.json();
+    const current = data.current || {};
+    const value = {
+      projectId,
+      temperature: current.temperature_2m,
+      weatherCode: current.weather_code,
+      windspeed: current.wind_speed_10m,
+      precipitation: current.precipitation,
+      summary: weatherText(current.weather_code, current.temperature_2m),
+      time: current.time,
+      halt:
+        Number(current.precipitation) >= 8 ||
+        Number(current.weather_code) >= 95,
+      haltReason:
+        Number(current.weather_code) >= 95
+          ? "Furtună — nu se astupă / nu se toarnă"
+          : Number(current.precipitation) >= 8
+            ? `Ploaie ${current.precipitation} mm — oprire astupare`
+            : "",
+      stale: false,
+    };
+    weatherCache.set(projectId, { at: Date.now(), value });
+    return value;
+  } catch (error) {
+    if (cached) return { ...cached.value, stale: true };
+    return {
+      projectId,
+      summary: "Meteo indisponibil",
+      haltReason: "",
+      halt: false,
+      stale: true,
+      error: error.message || "Serviciul meteo nu răspunde.",
+    };
+  }
 }
 
 export function stockBalance(db, projectId) {

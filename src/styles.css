@@ -2027,6 +2027,9 @@ label.primary input {
   border-radius: 6px;
   padding: 9px;
 }
+.statementToolbar input[type="file"] {
+  display: none;
+}
 .statementToolbar .importActions {
   margin-left: auto;
   display: flex;

@@ -454,12 +454,26 @@ html.day .maplibregl-ctrl-group button {
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 28px #0006;
+  cursor: pointer;
+}
+.mapWeather.collapsed {
+  padding: 8px 10px;
+  max-width: none;
+  border-radius: 20px;
+}
+.mapWeather.collapsed strong {
+  font-size: 11px;
+  white-space: nowrap;
 }
 .mapWeather svg {
   color: var(--blue);
   width: 22px;
   height: 22px;
   flex: none;
+}
+.mapWeather.collapsed svg {
+  width: 16px;
+  height: 16px;
 }
 .mapWeather strong {
   display: block;
@@ -491,12 +505,29 @@ html.day .maplibregl-ctrl-group button {
   border-radius: 7px;
   box-shadow: 0 14px 40px #0008;
 }
+.layerControl.collapsed {
+  width: auto;
+  max-height: none;
+  overflow: visible;
+  padding: 8px 10px;
+}
 .layerControl strong {
   display: flex;
   align-items: center;
   gap: 7px;
   font: 700 11px Manrope;
   margin-bottom: 10px;
+}
+.layerControl.collapsed strong {
+  margin-bottom: 0;
+}
+.layerControlToggle {
+  cursor: pointer;
+  user-select: none;
+}
+.layerControlToggle svg:last-child {
+  margin-left: 2px;
+  color: var(--muted);
 }
 .layerControl strong svg {
   width: 15px;
