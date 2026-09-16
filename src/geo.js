@@ -82,6 +82,16 @@ export function crossTrack(pos, a, b) {
   const br12 = toRad(bearing(a, b));
   return Math.asin(Math.sin(d13 / 6371000) * Math.sin(br13 - br12)) * 6371000;
 }
+// Primele fix-uri de pe telefon vin de la rețea (sute de metri). Nu lăsăm
+// un fix slab să înlocuiască unul bun decât dacă cel bun s-a învechit.
+export function acceptFix(prev, next, now = Date.now()) {
+  if (!next || !Number.isFinite(next.lat) || !Number.isFinite(next.lon))
+    return false;
+  if (!prev || next.acc == null) return true;
+  if (next.acc <= 60) return true;
+  if (prev.acc != null && next.acc <= prev.acc * 1.5) return true;
+  return now - (prev.at || 0) > 15000;
+}
 export function headingFromEvent(e) {
   if (e?.webkitCompassHeading != null) return e.webkitCompassHeading;
   if (e?.alpha == null) return null;

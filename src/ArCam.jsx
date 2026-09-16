@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as I from "lucide-react";
 import {
+  acceptFix,
   bearing,
   cameraHeadingFromEvent,
   haversine,
@@ -49,13 +50,16 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
     if (navigator.geolocation)
       geoId = navigator.geolocation.watchPosition(
         (p) => {
-          state.current.pos = {
+          const fix = {
             lat: p.coords.latitude,
             lon: p.coords.longitude,
+            acc: p.coords.accuracy,
+            at: Date.now(),
           };
+          if (acceptFix(state.current.pos, fix)) state.current.pos = fix;
         },
         () => {},
-        { enableHighAccuracy: true, maximumAge: 1000 },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 },
       );
     const draw = () => {
       if (dead) return;
@@ -129,7 +133,9 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
         ctx.stroke();
         ctx.fillStyle = "#f3f5f6";
         ctx.fillText(
-          pos ? `${head.toFixed(0)}°` : "Aștept GPS…",
+          pos
+            ? `${head.toFixed(0)}° · GPS ±${Math.round(pos.acc || 0)} m`
+            : "Aștept GPS…",
           w / 2,
           28 * devicePixelRatio,
         );

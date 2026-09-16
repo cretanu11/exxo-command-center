@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import proj4 from "proj4";
+import { STEREO70 } from "../crs.mjs";
+import { acceptFix, haversine } from "./geo.js";
+
+proj4.defs("EPSG:3844", STEREO70);
 
 const statusColor = {
   from_dxf: 0xf9bb36,
@@ -9,13 +14,14 @@ const statusColor = {
   validated: 0x21cbd3,
   planned: 0xf9bb36,
 };
+const DEFAULT_DEPTH = 2; // m, când lipsește cota radier
+const PIPE_RADIUS = 0.2;
+const SHAFT_RADIUS = 0.5;
 
 function dropPer6m(slopePercent) {
   return (Number(slopePercent) * 6).toFixed(1);
 }
 
-// Textură de capac de cămin din fontă: inele concentrice + model romb,
-// desenată pe canvas — nu un disc gri plat.
 function makeLidTexture() {
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -38,75 +44,122 @@ function makeLidTexture() {
   }
   ctx.strokeStyle = "#4a5056";
   ctx.lineWidth = 3;
-  const spokes = 12;
-  for (let i = 0; i < spokes; i++) {
-    const a = (i / spokes) * Math.PI * 2;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * size * 0.1, cy + Math.sin(a) * size * 0.1);
     ctx.lineTo(cx + Math.cos(a) * size * 0.46, cy + Math.sin(a) * size * 0.46);
     ctx.stroke();
   }
-  ctx.fillStyle = "#4a5056";
-  ctx.font = "700 15px Manrope, sans-serif";
-  ctx.textAlign = "center";
-  ctx.save();
-  ctx.translate(cx, cy);
-  for (let i = 0; i < 6; i++) {
-    ctx.save();
-    ctx.rotate((i / 6) * Math.PI * 2);
-    ctx.fillText("EXXO", 0, -size * 0.3);
-    ctx.restore();
-  }
-  ctx.restore();
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
-function makeLabel(text) {
+function makeLabel(text, accent = "#f3f5f6") {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#081016ee";
-  ctx.fillRect(0, 0, 256, 64);
-  ctx.fillStyle = "#f3f5f6";
-  ctx.font = "700 28px Manrope, sans-serif";
+  ctx.fillStyle = "#081016e6";
+  ctx.beginPath();
+  ctx.roundRect(4, 4, 248, 56, 12);
+  ctx.fill();
+  ctx.fillStyle = accent;
+  ctx.font = "700 30px Manrope, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(text, 128, 42);
+  ctx.fillText(text, 128, 43);
   const texture = new THREE.CanvasTexture(canvas);
-  const material = new THREE.SpriteMaterial({
-    map: texture,
-    transparent: true,
-    depthTest: false,
-  });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(6, 1.5, 1);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      sizeAttenuation: false,
+    }),
+  );
+  // Fără atenuare cu distanța: eticheta rămâne lizibilă și de aproape și de departe.
+  sprite.scale.set(0.085, 0.02125, 1);
+  sprite.center.set(0.5, 0);
   sprite.renderOrder = 10;
   return sprite;
 }
 
-async function loadSatelliteTexture(minLon, minLat, maxLon, maxLat) {
+// ArcGIS refuză exportul în Stereo 70 și orice rezoluție sub ~0,6 m/px aici,
+// așa că cerem anvelopa Web Mercator a terenului și mapăm UV-urile exact prin proj4.
+async function loadSatelliteTexture(minX, minY, maxX, maxY) {
+  const corners = [
+    [minX, minY],
+    [maxX, minY],
+    [maxX, maxY],
+    [minX, maxY],
+  ].map((c) => proj4("EPSG:3844", "EPSG:3857", c));
+  const extent = {
+    xmin: Math.min(...corners.map((c) => c[0])),
+    xmax: Math.max(...corners.map((c) => c[0])),
+    ymin: Math.min(...corners.map((c) => c[1])),
+    ymax: Math.max(...corners.map((c) => c[1])),
+  };
+  const w = extent.xmax - extent.xmin,
+    d = extent.ymax - extent.ymin;
+  const px = Math.round(Math.min(2048, w / 0.62));
+  const py = Math.round((px * d) / w);
   const url =
     `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?` +
-    `bbox=${minLon},${minLat},${maxLon},${maxLat}&bboxSR=4326&size=1024,1024&format=jpg&f=image`;
-  return new Promise((resolve) => {
-    new THREE.TextureLoader().load(
-      url,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        resolve(tex);
-      },
-      undefined,
-      () => resolve(null),
+    `bbox=${extent.xmin},${extent.ymin},${extent.xmax},${extent.ymax}&bboxSR=3857&imageSR=3857&size=${px},${py}&format=jpg&f=image`;
+  try {
+    const tex = await new Promise((resolve, reject) =>
+      new THREE.TextureLoader().load(url, resolve, undefined, reject),
     );
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return { tex, extent };
+  } catch {
+    return null;
+  }
+}
+
+// Dimensiuni minime ca obiectele să rămână vizibile și pe rețele întinse.
+function visibleSizes(siteRadius) {
+  return {
+    pipe: Math.min(0.5, Math.max(PIPE_RADIUS, siteRadius / 450)),
+    shaft: Math.min(1.1, Math.max(SHAFT_RADIUS, siteRadius / 180)),
+  };
+}
+
+// Interpolare IDW a cotei terenului din capacele căminelor cu CT cunoscută.
+function makeSurface(covers, fallback) {
+  if (!covers.length) return () => fallback;
+  return (x, y) => {
+    let num = 0,
+      den = 0;
+    for (const c of covers) {
+      const d2 = (c.x - x) ** 2 + (c.y - y) ** 2;
+      if (d2 < 0.01) return c.z;
+      const w = 1 / (d2 * d2);
+      num += w * c.z;
+      den += w;
+    }
+    return num / den;
+  };
+}
+
+function disposeScene(scene) {
+  scene.traverse((obj) => {
+    obj.geometry?.dispose?.();
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (!m) continue;
+      m.map?.dispose?.();
+      m.dispose?.();
+    }
   });
 }
 
 export default function Twin({
   assets = [],
   segments = [],
-  height = 520,
   playDate = null,
   playing = false,
   selectedAsset = null,
@@ -120,93 +173,125 @@ export default function Twin({
   const selectedRef = useRef(selectedAsset);
   selectedRef.current = selectedAsset;
   const [pipeInfo, setPipeInfo] = useState(null);
+  const [vz, setVz] = useState(1);
+  const [xray, setXray] = useState(false);
+  const [gpsOn, setGpsOn] = useState(false);
+  const [gps, setGps] = useState(null);
+
   useEffect(() => {
     const host = el.current;
     if (!host) return;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x081016);
-    scene.fog = new THREE.Fog(0x081016, 180, 520);
     const camera = new THREE.PerspectiveCamera(
       50,
       host.clientWidth / Math.max(host.clientHeight, 1),
-      0.1,
-      4000,
+      0.2,
+      20000,
     );
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.enablePan = true;
-    controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
-    scene.add(new THREE.AmbientLight(0xb8c4cc, 0.7));
-    const sun = new THREE.DirectionalLight(0xffe6b0, 1.1);
-    sun.position.set(80, 140, 40);
+    controls.maxPolarAngle = Math.PI * 0.62;
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    scene.add(new THREE.HemisphereLight(0xdde9f5, 0x27313a, 1.15));
+    const sun = new THREE.DirectionalLight(0xffe6b0, 1.3);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -160;
-    sun.shadow.camera.right = 160;
-    sun.shadow.camera.top = 160;
-    sun.shadow.camera.bottom = -160;
-    sun.shadow.camera.far = 400;
-    sun.shadow.bias = -0.0015;
+    sun.shadow.bias = -0.0008;
     scene.add(sun);
-    const fill = new THREE.DirectionalLight(0x4d7cff, 0.35);
-    fill.position.set(-60, 40, -80);
-    scene.add(fill);
 
-    const usable = assets.filter((a) => Number.isFinite(a.x) && Number.isFinite(a.y));
+    const usable = assets.filter(
+      (a) => Number.isFinite(a.x) && Number.isFinite(a.y),
+    );
     const cx = usable.reduce((s, a) => s + a.x, 0) / (usable.length || 1);
     const cy = usable.reduce((s, a) => s + a.y, 0) / (usable.length || 1);
-    const grid = new THREE.GridHelper(240, 24, 0x2a3a44, 0x162028);
-    grid.position.y = 0.01;
-    scene.add(grid);
-    const groundColor = new THREE.MeshStandardMaterial({
-      color: 0x0e1820,
+    const covers = usable
+      .filter((a) => a.cover_elevation != null)
+      .map((a) => ({ x: a.x, y: a.y, z: a.cover_elevation }));
+    const z0 = covers.length
+      ? covers.reduce((s, c) => s + c.z, 0) / covers.length
+      : 0;
+    const surface = makeSurface(covers, z0);
+    // Stereo 70 (x est, y nord) → scenă (x est, y sus, z sud)
+    const toLocal = (x, y, z) =>
+      new THREE.Vector3(x - cx, (z - z0) * vz, -(y - cy));
+    const pad = 30;
+    const minX = usable.length
+      ? Math.min(...usable.map((a) => a.x)) - pad
+      : cx - 60;
+    const maxX = usable.length
+      ? Math.max(...usable.map((a) => a.x)) + pad
+      : cx + 60;
+    const minY = usable.length
+      ? Math.min(...usable.map((a) => a.y)) - pad
+      : cy - 60;
+    const maxY = usable.length
+      ? Math.max(...usable.map((a) => a.y)) + pad
+      : cy + 60;
+    const groundW = Math.max(80, maxX - minX),
+      groundD = Math.max(80, maxY - minY);
+    const groundCx = (minX + maxX) / 2,
+      groundCy = (minY + maxY) / 2;
+    const radius = Math.max(40, Math.hypot(maxX - minX, maxY - minY) / 2);
+    const sizes = visibleSizes(radius);
+
+    const groundGeo = new THREE.PlaneGeometry(groundW, groundD, 48, 48);
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const gx = groundCx + pos.getX(i),
+        gy = groundCy + pos.getY(i);
+      pos.setZ(i, (surface(gx, gy) - z0) * vz);
+    }
+    groundGeo.computeVertexNormals();
+    const mapGroundUv = (extent) => {
+      const uv = groundGeo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const [mx, my] = proj4("EPSG:3844", "EPSG:3857", [
+          groundCx + pos.getX(i),
+          groundCy + pos.getY(i),
+        ]);
+        uv.setXY(
+          i,
+          (mx - extent.xmin) / (extent.xmax - extent.xmin),
+          (my - extent.ymin) / (extent.ymax - extent.ymin),
+        );
+      }
+      uv.needsUpdate = true;
+    };
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: 0x243138,
       roughness: 1,
       metalness: 0,
+      transparent: true,
+      opacity: xray ? 0.28 : 0.92,
+      side: THREE.DoubleSide,
     });
-    let groundW = 400,
-      groundD = 400;
-    const withLatLon = usable.filter(
-      (a) => Number.isFinite(a.lon) && Number.isFinite(a.lat),
-    );
-    if (usable.length) {
-      const pad = 40;
-      const minX = Math.min(...usable.map((a) => a.x)) - pad;
-      const maxX = Math.max(...usable.map((a) => a.x)) + pad;
-      const minY = Math.min(...usable.map((a) => a.y)) - pad;
-      const maxY = Math.max(...usable.map((a) => a.y)) + pad;
-      groundW = Math.max(60, maxX - minX);
-      groundD = Math.max(60, maxY - minY);
-    }
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(groundW, groundD),
-      groundColor,
-    );
+    const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.02;
+    ground.position.set(groundCx - cx, 0, -(groundCy - cy));
     ground.receiveShadow = true;
     scene.add(ground);
-    if (withLatLon.length) {
-      const padDeg = 0.0006;
-      const minLon = Math.min(...withLatLon.map((a) => a.lon)) - padDeg;
-      const maxLon = Math.max(...withLatLon.map((a) => a.lon)) + padDeg;
-      const minLat = Math.min(...withLatLon.map((a) => a.lat)) - padDeg;
-      const maxLat = Math.max(...withLatLon.map((a) => a.lat)) + padDeg;
-      loadSatelliteTexture(minLon, minLat, maxLon, maxLat).then((tex) => {
-        if (!tex || stateRef.current.dead) return;
-        groundColor.map = tex;
-        groundColor.color.set(0xffffff);
-        groundColor.needsUpdate = true;
-      });
-    }
+    loadSatelliteTexture(minX, minY, maxX, maxY).then((result) => {
+      if (!result || stateRef.current.dead) return;
+      mapGroundUv(result.extent);
+      groundMat.map = result.tex;
+      groundMat.color.set(0xffffff);
+      groundMat.needsUpdate = true;
+    });
+    const half = Math.max(groundW, groundD) / 2;
+    sun.position.set(half * 0.6, half * 1.2, half * 0.4);
+    sun.shadow.camera.left = -half;
+    sun.shadow.camera.right = half;
+    sun.shadow.camera.top = half;
+    sun.shadow.camera.bottom = -half;
+    sun.shadow.camera.far = half * 4;
 
     const cutoff = playDate ? new Date(playDate).getTime() : Infinity;
     const isExecuted = (segment) => {
@@ -219,52 +304,48 @@ export default function Twin({
     };
 
     const lidTexture = makeLidTexture();
-    const pickables = []; // { mesh, kind: 'asset'|'segment', data }
-    const assetGroups = new Map(); // code -> { meshes: [], depth }
-    const segmentMeshes = new Map(); // segment id -> pipe mesh
+    const pickables = [];
+    const assetGroups = new Map();
+    const segmentMeshes = new Map();
     const byId = new Map(usable.map((a) => [a.id, a]));
+    const coverOf = (a) => a.cover_elevation ?? surface(a.x, a.y);
+    const invertOf = (a) => a.invert_elevation ?? coverOf(a) - DEFAULT_DEPTH;
     for (const asset of usable) {
-      const x = asset.x - cx;
-      const z = -(asset.y - cy);
-      const realDepth =
-        asset.cover_elevation != null && asset.invert_elevation != null
-          ? Math.max(0.05, asset.cover_elevation - asset.invert_elevation)
-          : null;
-      const depth = realDepth != null ? Math.max(0.8, realDepth * 8) : 0.35;
+      const coverZ = coverOf(asset),
+        invertZ = Math.min(invertOf(asset), coverZ - 0.4);
+      const top = toLocal(asset.x, asset.y, coverZ);
+      const height = (coverZ - invertZ) * vz;
       const color = new THREE.Color(statusColor[asset.status] || 0xf9bb36);
       const group = new THREE.Group();
-      group.position.set(x, 0, z);
+      group.position.set(top.x, 0, top.z);
+      const r = sizes.shaft;
       const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.5, 0.62, depth, 16),
-        new THREE.MeshStandardMaterial({ color, roughness: 0.55 }),
+        new THREE.CylinderGeometry(r, r, height, 20),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.6 }),
       );
-      shaft.position.y = depth / 2;
+      shaft.position.y = top.y - height / 2;
       shaft.castShadow = true;
-      shaft.receiveShadow = true;
       group.add(shaft);
-      // Rama de fontă a căminului, la nivelul solului.
       const collar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.88, 0.95, 0.16, 24),
+        new THREE.CylinderGeometry(r * 1.25, r * 1.4, r * 0.24, 24),
         new THREE.MeshStandardMaterial({
           color: 0x3a3f44,
           roughness: 0.5,
           metalness: 0.6,
         }),
       );
-      collar.position.y = depth + 0.08;
+      collar.position.y = top.y + r * 0.12;
       collar.castShadow = true;
       group.add(collar);
-      // Capacul, cu textura desenată (inele + romburi), ușor îngropat în ramă.
       const lid = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.82, 0.82, 0.07, 24),
+        new THREE.CylinderGeometry(r * 1.1, r * 1.1, r * 0.1, 24),
         new THREE.MeshStandardMaterial({
           map: lidTexture,
           roughness: 0.65,
           metalness: 0.4,
         }),
       );
-      lid.position.y = depth + 0.155;
-      lid.castShadow = true;
+      lid.position.y = top.y + r * 0.25;
       group.add(lid);
       scene.add(group);
       const meshes = [shaft, collar, lid];
@@ -274,67 +355,126 @@ export default function Twin({
         pickables.push(m);
       }
       const sprite = makeLabel(asset.code);
-      sprite.position.set(x, depth + 1.4, z);
-      sprite.visible = false;
+      sprite.position.set(top.x, top.y + r * 0.6, top.z);
       scene.add(sprite);
-      assetGroups.set(asset.code, { meshes, sprite, depth, x, z });
+      assetGroups.set(asset.code, { meshes, sprite, anchor: top.clone() });
     }
+
+    const jointGeo = new THREE.SphereGeometry(sizes.pipe, 10, 10);
+    const executedPath = [];
     for (const segment of segments) {
       const from = byId.get(segment.from_asset_id);
       const to = byId.get(segment.to_asset_id);
       if (!from || !to) continue;
       const executed = isExecuted(segment);
-      const a = new THREE.Vector3(from.x - cx, 0.25, -(from.y - cy));
-      const b = new THREE.Vector3(to.x - cx, 0.25, -(to.y - cy));
-      if (from.invert_elevation != null && from.cover_elevation != null)
-        a.y = Math.max(
-          0.2,
-          (from.cover_elevation - from.invert_elevation) * 8 - 0.4,
+      const coords = segment.geojson?.geometry?.coordinates;
+      let xy =
+        Array.isArray(coords) && coords.length >= 2
+          ? coords.map((c) => proj4("EPSG:4326", "EPSG:3844", [c[0], c[1]]))
+          : [
+              [from.x, from.y],
+              [to.x, to.y],
+            ];
+      // Traseul din DXF poate fi salvat în sens invers față de amonte → aval.
+      if (
+        Math.hypot(xy[0][0] - from.x, xy[0][1] - from.y) >
+        Math.hypot(xy.at(-1)[0] - from.x, xy.at(-1)[1] - from.y)
+      )
+        xy = [...xy].reverse();
+      xy[0] = [from.x, from.y];
+      xy[xy.length - 1] = [to.x, to.y];
+      const zFrom = segment.invert_from ?? invertOf(from),
+        zTo = segment.invert_to ?? invertOf(to);
+      const lengths = [0];
+      for (let i = 1; i < xy.length; i++)
+        lengths.push(
+          lengths[i - 1] +
+            Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]),
         );
-      if (to.invert_elevation != null && to.cover_elevation != null)
-        b.y = Math.max(
-          0.2,
-          (to.cover_elevation - to.invert_elevation) * 8 - 0.4,
-        );
-      const dir = new THREE.Vector3().subVectors(b, a);
-      const len = dir.length();
-      if (len < 0.2) continue;
-      const pipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.18, len, 10),
-        new THREE.MeshStandardMaterial({
-          color: executed ? 0x42d88b : 0xf9bb36,
-          roughness: 0.35,
-          transparent: true,
-          opacity: executed ? 1 : 0.55,
-        }),
+      const total = lengths.at(-1) || 1;
+      const pts = xy.map((p, i) =>
+        toLocal(p[0], p[1], zFrom + ((zTo - zFrom) * lengths[i]) / total),
       );
-      pipe.position.copy(a).add(b).multiplyScalar(0.5);
-      pipe.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 1, 0),
-        dir.clone().normalize(),
-      );
-      pipe.castShadow = true;
+      const material = new THREE.MeshStandardMaterial({
+        color: executed ? 0x42d88b : 0xf9bb36,
+        roughness: 0.4,
+        metalness: 0.1,
+      });
+      const pipe = new THREE.Group();
       pipe.userData.kind = "segment";
       pipe.userData.segment = segment;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1],
+          b = pts[i];
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        if (len < 0.05) continue;
+        const piece = new THREE.Mesh(
+          new THREE.CylinderGeometry(sizes.pipe, sizes.pipe, len, 12),
+          material,
+        );
+        piece.position.copy(a).add(b).multiplyScalar(0.5);
+        piece.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          dir.normalize(),
+        );
+        piece.castShadow = true;
+        piece.userData.kind = "segment";
+        piece.userData.segment = segment;
+        pipe.add(piece);
+        pickables.push(piece);
+        if (i < pts.length - 1) {
+          const joint = new THREE.Mesh(jointGeo, material);
+          joint.position.copy(b);
+          pipe.add(joint);
+        }
+      }
       scene.add(pipe);
-      pickables.push(pipe);
-      segmentMeshes.set(segment.id, pipe);
+      segmentMeshes.set(segment.id, { material });
+      if (executed) executedPath.push(pts[0], pts.at(-1));
     }
-    const path = [];
-    for (const segment of segments) {
-      if (!isExecuted(segment)) continue;
-      const from = byId.get(segment.from_asset_id);
-      const to = byId.get(segment.to_asset_id);
-      if (!from || !to) continue;
-      path.push(
-        new THREE.Vector3(from.x - cx, 8, -(from.y - cy)),
-        new THREE.Vector3(to.x - cx, 8, -(to.y - cy)),
-      );
-    }
-    camera.position.set(70, 55, 90);
-    controls.target.set(0, 2, 0);
 
-    // --- interacțiune: click pe cămin/țeavă, etichetă doar la hover ---
+    // Poziția telefonului: disc albastru + inel cu raza preciziei GPS.
+    const gpsGroup = new THREE.Group();
+    gpsGroup.visible = false;
+    const gpsDot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.7, 0.7, 0.2, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x3b9dff,
+        emissive: 0x1d6fd1,
+        emissiveIntensity: 0.8,
+      }),
+    );
+    const gpsRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x74b6ff,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    gpsRing.rotation.x = -Math.PI / 2;
+    gpsRing.position.y = 0.05;
+    const gpsBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 12, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0x74b6ff,
+        transparent: true,
+        opacity: 0.5,
+      }),
+    );
+    gpsBeam.position.y = 6;
+    gpsGroup.add(gpsDot, gpsRing, gpsBeam);
+    scene.add(gpsGroup);
+
+    // Cadrare pe rețea; pe selecție camera alunecă spre cămin fără să sară.
+    const home = new THREE.Vector3(0, 0, 0);
+    camera.position.set(radius * 0.55, radius * 0.7, radius * 0.85);
+    controls.target.copy(home);
+    let flyTo = null;
+
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downPos = null,
@@ -344,25 +484,26 @@ export default function Twin({
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(pickables, false);
-      return hits[0]?.object || null;
+      return raycaster.intersectObjects(pickables, false)[0]?.object || null;
     }
     function onPointerDown(e) {
       downPos = { x: e.clientX, y: e.clientY };
     }
     function onPointerMove(e) {
+      if (e.pointerType !== "mouse") return;
       const hit = pickAt(e.clientX, e.clientY);
       if (hit !== hovered) {
         hovered = hit;
         renderer.domElement.style.cursor = hit ? "pointer" : "";
-        hoverRef.current = hit?.userData.kind === "asset" ? hit.userData.asset.code : null;
+        hoverRef.current =
+          hit?.userData.kind === "asset" ? hit.userData.asset.code : null;
       }
     }
     function onPointerUp(e) {
       if (!downPos) return;
       const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       downPos = null;
-      if (moved > 6) return; // a fost rotire cameră, nu click
+      if (moved > 8) return;
       const hit = pickAt(e.clientX, e.clientY);
       if (!hit) {
         setPipeInfo(null);
@@ -371,7 +512,7 @@ export default function Twin({
       if (hit.userData.kind === "asset") {
         setPipeInfo(null);
         onSelectAsset?.(hit.userData.asset.code, hit.userData.asset.id);
-      } else if (hit.userData.kind === "segment") {
+      } else {
         onSelectSegment?.(hit.userData.segment.id);
         setPipeInfo(hit.userData.segment);
       }
@@ -380,23 +521,50 @@ export default function Twin({
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
 
-    stateRef.current = { assetGroups, segmentMeshes };
+    stateRef.current = {
+      assetGroups,
+      segmentMeshes,
+      groundMat,
+      gpsGroup,
+      gpsRing,
+      toLocal,
+      surface,
+      recenter: () => {
+        flyTo = home.clone();
+      },
+      focusAsset: (code) => {
+        const g = assetGroups.get(code);
+        if (g) flyTo = g.anchor.clone();
+      },
+    };
     let frame;
     const t0 = performance.now();
     const tick = () => {
       if (stateRef.current.dead) return;
-      // Eticheta apare doar peste căminul selectat sau cel de sub cursor.
-      for (const [code, g] of assetGroups) {
-        g.sprite.visible = code === selectedRef.current || code === hoverRef.current;
+      const close = camera.position.distanceTo(controls.target) < radius * 1.6;
+      for (const [code, g] of assetGroups)
+        g.sprite.visible =
+          close || code === selectedRef.current || code === hoverRef.current;
+      if (flyTo) {
+        const delta = new THREE.Vector3()
+          .subVectors(flyTo, controls.target)
+          .multiplyScalar(0.12);
+        controls.target.add(delta);
+        camera.position.add(delta);
+        if (controls.target.distanceTo(flyTo) < 0.05) flyTo = null;
       }
-      if (playing && path.length > 1) {
+      if (playing && executedPath.length > 1) {
         const u = ((performance.now() - t0) / 9000) % 1;
-        const i = Math.min(path.length - 2, Math.floor(u * (path.length - 1)));
-        const local = u * (path.length - 1) - i;
-        const here = path[i].clone().lerp(path[i + 1], local);
-        const look = path[Math.min(path.length - 1, i + 1)];
-        camera.position.copy(here).add(new THREE.Vector3(18, 22, 18));
-        controls.target.copy(look);
+        const i = Math.min(
+          executedPath.length - 2,
+          Math.floor(u * (executedPath.length - 1)),
+        );
+        const local = u * (executedPath.length - 1) - i;
+        const here = executedPath[i].clone().lerp(executedPath[i + 1], local);
+        camera.position.copy(here).add(new THREE.Vector3(14, 16, 14));
+        controls.target.copy(
+          executedPath[Math.min(executedPath.length - 1, i + 1)],
+        );
       }
       controls.update();
       renderer.render(scene, camera);
@@ -408,54 +576,130 @@ export default function Twin({
       camera.updateProjectionMatrix();
       renderer.setSize(host.clientWidth, host.clientHeight);
     };
-    addEventListener("resize", onResize);
+    const ro = new ResizeObserver(onResize);
+    ro.observe(host);
     return () => {
       stateRef.current.dead = true;
       cancelAnimationFrame(frame);
-      removeEventListener("resize", onResize);
+      ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
+      disposeScene(scene);
       renderer.dispose();
       host.innerHTML = "";
     };
-  }, [assets, segments, playDate, playing, height]);
+  }, [assets, segments, playDate, playing, vz]);
 
-  // Highlight-ul căminului selectat (fără să reconstruim toată scena).
+  useEffect(() => {
+    const mat = stateRef.current.groundMat;
+    if (mat) mat.opacity = xray ? 0.28 : 0.92;
+  }, [xray]);
+
   useEffect(() => {
     const groups = stateRef.current.assetGroups;
     if (!groups) return;
     for (const [code, g] of groups) {
       const on = code === selectedAsset;
       for (const mesh of g.meshes) {
-        if (mesh.material.emissive) {
-          mesh.material.emissive.set(on ? 0xf9bb36 : 0x000000);
-          mesh.material.emissiveIntensity = on ? 0.6 : 0;
-        }
+        if (!mesh.material.emissive) continue;
+        mesh.material.emissive.set(on ? 0xf9bb36 : 0x000000);
+        mesh.material.emissiveIntensity = on ? 0.6 : 0;
       }
     }
+    if (selectedAsset) stateRef.current.focusAsset?.(selectedAsset);
   }, [selectedAsset]);
 
   useEffect(() => {
     const meshes = stateRef.current.segmentMeshes;
     if (!meshes) return;
-    for (const [id, mesh] of meshes) {
+    for (const [id, { material }] of meshes) {
       const on = id === Number(selectedSegmentId);
-      mesh.material.emissive?.set(on ? 0xffffff : 0x000000);
-      mesh.material.emissiveIntensity = on ? 0.5 : 0;
+      material.emissive.set(on ? 0xffffff : 0x000000);
+      material.emissiveIntensity = on ? 0.45 : 0;
     }
   }, [selectedSegmentId]);
 
-  const sample = assets.find(
-    (asset) => asset.cover_elevation != null && asset.invert_elevation != null,
-  );
-  const real = sample
-    ? (sample.cover_elevation - sample.invert_elevation).toFixed(2)
-    : null;
+  // GPS live din telefon, proiectat în Stereo 70 și așezat pe teren.
+  useEffect(() => {
+    if (!gpsOn) {
+      setGps(null);
+      if (stateRef.current.gpsGroup) stateRef.current.gpsGroup.visible = false;
+      return;
+    }
+    if (!navigator.geolocation) {
+      setGps({ error: "GPS indisponibil pe acest dispozitiv." });
+      return;
+    }
+    let last = null;
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        const fix = {
+          lat: p.coords.latitude,
+          lon: p.coords.longitude,
+          acc: p.coords.accuracy,
+          at: Date.now(),
+        };
+        if (!acceptFix(last, fix)) return;
+        last = fix;
+        const [x, y] = proj4("EPSG:4326", "EPSG:3844", [fix.lon, fix.lat]);
+        const { toLocal, surface, gpsGroup, gpsRing } = stateRef.current;
+        if (!toLocal) return;
+        const p3 = toLocal(x, y, surface(x, y));
+        gpsGroup.position.set(p3.x, p3.y + 0.1, p3.z);
+        const r = Math.max(1, fix.acc || 1);
+        gpsRing.scale.set(r, r, 1);
+        gpsGroup.visible = true;
+        let nearest = null;
+        for (const a of assets) {
+          if (a.lat == null) continue;
+          const d = haversine(fix, { lat: a.lat, lon: a.lon });
+          if (!nearest || d < nearest.d) nearest = { code: a.code, d };
+        }
+        setGps({ ...fix, nearest });
+      },
+      () => setGps({ error: "Locația nu e disponibilă. Activează GPS-ul." }),
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 },
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [gpsOn, assets]);
+
+  const withInvert = assets.filter(
+    (a) => a.cover_elevation != null && a.invert_elevation != null,
+  ).length;
   return (
     <div className="twinWrap">
-      <div className="twinStage" ref={el} style={{ height }} />
+      <div className="twinStage" ref={el} />
+      <div className="twinTools">
+        <div className="twinSeg" role="group" aria-label="Scară verticală">
+          {[1, 2, 4].map((v) => (
+            <button
+              key={v}
+              className={vz === v ? "active" : ""}
+              onClick={() => setVz(v)}
+              title="Exagerare verticală"
+            >
+              ×{v}
+            </button>
+          ))}
+        </div>
+        <button
+          className={xray ? "active" : ""}
+          onClick={() => setXray((v) => !v)}
+        >
+          Subteran
+        </button>
+        <button
+          className={gpsOn ? "active" : ""}
+          onClick={() => setGpsOn((v) => !v)}
+        >
+          Locația mea
+        </button>
+        <button onClick={() => stateRef.current.recenter?.()}>
+          Recentrează
+        </button>
+      </div>
       {pipeInfo ? (
         <div className="twinPipeInfo">
           <button className="twinPipeClose" onClick={() => setPipeInfo(null)}>
@@ -470,15 +714,38 @@ export default function Twin({
               ? `${pipeInfo.slope.toFixed(2)}% · ${dropPer6m(pipeInfo.slope)} cm / 6 m`
               : "pantă nedeterminată"}
           </span>
+          {pipeInfo.invert_from != null && pipeInfo.invert_to != null ? (
+            <span>
+              radier {pipeInfo.invert_from.toFixed(2)} →{" "}
+              {pipeInfo.invert_to.toFixed(2)}
+            </span>
+          ) : null}
           <span className={pipeInfo.status === "executed" ? "safeText" : ""}>
             {pipeInfo.status === "executed" ? "Executat" : "Planificat"}
           </span>
         </div>
       ) : null}
       <div className="twinLegend">
-        {real
-          ? `Adâncime afișată ×8 · exemplu ${sample.code}: ${real} m reali → ${(real * 8).toFixed(1)} m pe ecran`
-          : "Adâncime afișată ×8 când există CT și CR. Acum căminele sunt plate — fără radier în date."}
+        {gps?.error ? (
+          <span className="danger">{gps.error}</span>
+        ) : gps ? (
+          <span>
+            GPS ±{Math.round(gps.acc || 0)} m
+            {gps.nearest
+              ? ` · ${gps.nearest.d.toFixed(0)} m până la ${gps.nearest.code}`
+              : ""}
+          </span>
+        ) : gpsOn ? (
+          <span>Aștept sateliții…</span>
+        ) : (
+          <span>
+            Scară reală {vz > 1 ? `· adâncimi ×${vz}` : ""} · {withInvert}/
+            {assets.length} cămine cu CT și CR
+            {withInvert < assets.length
+              ? ` · restul la ${DEFAULT_DEPTH} m estimat`
+              : ""}
+          </span>
+        )}
       </div>
     </div>
   );

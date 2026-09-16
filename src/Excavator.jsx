@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import * as I from "lucide-react";
 import {
+  acceptFix,
   crossTrack,
   haversine,
   nearestAsset,
@@ -17,15 +18,18 @@ export default function Excavator({ assets = [], segments = [], onClose }) {
       return () => document.body.classList.remove("hud-open");
     }
     const id = navigator.geolocation.watchPosition(
-      (p) =>
-        setFix({
+      (p) => {
+        const next = {
           lat: p.coords.latitude,
           lon: p.coords.longitude,
           acc: p.coords.accuracy,
           alt: p.coords.altitude,
-        }),
+          at: Date.now(),
+        };
+        setFix((prev) => (acceptFix(prev, next) ? next : prev));
+      },
       () => setError("Activează locația pentru HUD."),
-      { enableHighAccuracy: true, maximumAge: 1000 },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 },
     );
     return () => {
       navigator.geolocation.clearWatch(id);

@@ -292,6 +292,15 @@ function TopoMap({
       new maplibregl.NavigationControl({ showCompass: false }),
       "top-right",
     );
+    map.addControl(
+      new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+        trackUserLocation: true,
+        showAccuracyCircle: true,
+        fitBoundsOptions: { maxZoom: 18 },
+      }),
+      "top-right",
+    );
     map.on("load", () => {
       const latestGeo = latestGeoRef.current;
       map.addSource("survey", { type: "geojson", data: latestGeo });
@@ -379,7 +388,8 @@ function TopoMap({
           "text-font": ["Open Sans Regular"],
           "text-size": 12,
           "text-offset": [0, 1.4],
-          "text-allow-overlap": true,
+          "text-allow-overlap": false,
+          "text-padding": 4,
         },
         paint: {
           "text-color": "#ffffff",
@@ -813,6 +823,7 @@ export default function Topo({
       },
       () =>
         setNotice("Locația nu este disponibilă. Activează permisiunea GPS."),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
     );
   }
   async function addPhoto(e) {
@@ -830,6 +841,7 @@ export default function Topo({
       navigator.geolocation?.getCurrentPosition(
         (p) => resolve(p.coords),
         () => resolve(null),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
       ),
     );
     if (pos) {
@@ -1072,7 +1084,9 @@ export default function Topo({
         </div>
       </div>
       <div className="topoLayout">
-        <section className="panel mapPanel">
+        <section className={"panel mapPanel" + (view === "twin" ? " twinMode" : "")}>
+          {view === "map" ? (
+            <>
           <div className="mapLegend">
             <span>
               <i className="ok" />
@@ -1144,6 +1158,8 @@ export default function Topo({
               </>
             ) : null}
           </div>
+            </>
+          ) : null}
           {view === "twin" ? (
             <React.Suspense
               fallback={<div className="empty">Se încarcă twin-ul 3D…</div>}
@@ -1153,7 +1169,6 @@ export default function Topo({
                 segments={segments}
                 playDate={playDate || days.at(-1)}
                 playing={playing}
-                height={510}
                 selectedAsset={selectedAsset}
                 selectedSegmentId={selectedSegmentId}
                 onSelectAsset={selectAsset}

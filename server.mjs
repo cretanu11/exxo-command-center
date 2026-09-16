@@ -8,6 +8,7 @@ import { XMLParser } from "fast-xml-parser";
 import { ZipArchive } from "archiver";
 const archiver = (_format, options) => new ZipArchive(options);
 import { DatabaseSync } from "node:sqlite";
+import { STEREO70, STEREO70_LEGACY } from "./crs.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -142,10 +143,8 @@ setInterval(() => {
     console.error("Backup programat eșuat:", error);
   }
 }, 6 * 60 * 60 * 1000).unref();
-proj4.defs(
-  "EPSG:3844",
-  "+proj=sterea +lat_0=46 +lon_0=25 +k=0.99975 +x_0=500000 +y_0=500000 +ellps=krass +units=m +no_defs +type=crs",
-);
+proj4.defs("EPSG:3844", STEREO70);
+proj4.defs("EXXO:3844-legacy", STEREO70_LEGACY);
 const now = () => new Date().toISOString();
 const row = (sql, ...p) => db.prepare(sql).get(...p),
   all = (sql, ...p) => db.prepare(sql).all(...p);
@@ -166,6 +165,69 @@ function seedTopo() {
     ).run(id);
 }
 seedTopo();
+// Datele importate înainte de corecția de datum au lon/lat deplasate cu ~150 m.
+// Refacem lon/lat din X/Y Stereo 70 (sau X/Y din lon/lat pentru puncte GPS).
+function migrateStereoDatum() {
+  if (row("SELECT value FROM app_meta WHERE key='stereo70_datum'")?.value === "towgs84")
+    return;
+  const importCrs = new Map(
+    all("SELECT id, source_crs FROM survey_imports").map((i) => [i.id, i.source_crs]),
+  );
+  const fromLegacy = (lon, lat) =>
+    proj4("EPSG:3844", "EPSG:4326", proj4("EPSG:4326", "EXXO:3844-legacy", [lon, lat]));
+  const fixCoords = (c) =>
+    typeof c[0] === "number" ? [...fromLegacy(c[0], c[1]), ...c.slice(2)] : c.map(fixCoords);
+  const fixGeojson = (text) => {
+    if (!text) return text;
+    try {
+      const f = JSON.parse(text);
+      const g = f.geometry || f;
+      if (g?.coordinates) g.coordinates = fixCoords(g.coordinates);
+      return JSON.stringify(f);
+    } catch {
+      return text;
+    }
+  };
+  db.exec("BEGIN");
+  try {
+    const setAsset = db.prepare("UPDATE survey_assets SET lon=?, lat=? WHERE id=?");
+    for (const a of all("SELECT id,x,y FROM survey_assets")) {
+      if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+      const [lon, lat] = proj4("EPSG:3844", "EPSG:4326", [a.x, a.y]);
+      setAsset.run(lon, lat, a.id);
+    }
+    const setPointLl = db.prepare("UPDATE survey_points SET lon=?, lat=? WHERE id=?");
+    const setPointXy = db.prepare("UPDATE survey_points SET x=?, y=? WHERE id=?");
+    for (const p of all("SELECT id,import_id,x,y,lon,lat FROM survey_points")) {
+      const gpsSource = !p.import_id || importCrs.get(p.import_id) === "EPSG:4326";
+      if (gpsSource && Number.isFinite(p.lon) && Number.isFinite(p.lat))
+        setPointXy.run(...proj4("EPSG:4326", "EPSG:3844", [p.lon, p.lat]), p.id);
+      else if (Number.isFinite(p.x) && Number.isFinite(p.y))
+        setPointLl.run(...proj4("EPSG:3844", "EPSG:4326", [p.x, p.y]), p.id);
+    }
+    const setGeom = db.prepare("UPDATE survey_geometries SET geojson=? WHERE id=?");
+    for (const g of all("SELECT id,import_id,geojson FROM survey_geometries"))
+      if (importCrs.get(g.import_id) !== "EPSG:4326") setGeom.run(fixGeojson(g.geojson), g.id);
+    for (const table of ["survey_segments", "executed_segments"]) {
+      const set = db.prepare(`UPDATE ${table} SET geojson=? WHERE id=?`);
+      for (const s of all(`SELECT id,geojson FROM ${table} WHERE geojson IS NOT NULL`))
+        set.run(fixGeojson(s.geojson), s.id);
+    }
+    const setConflict = db.prepare("UPDATE utility_conflicts SET lon=?, lat=? WHERE id=?");
+    for (const c of all("SELECT id,lon,lat FROM utility_conflicts"))
+      if (Number.isFinite(c.lon) && Number.isFinite(c.lat))
+        setConflict.run(...fromLegacy(c.lon, c.lat), c.id);
+    db.prepare(
+      "INSERT OR REPLACE INTO app_meta(key,value) VALUES('stereo70_datum','towgs84')",
+    ).run();
+    db.exec("COMMIT");
+    console.log("Stereo 70: lon/lat recalculate cu transformare de datum.");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    console.error("Migrarea de datum a eșuat:", error);
+  }
+}
+migrateStereoDatum();
 function persistPlanAssets(importId, projectId, assets) {
   db.prepare("DELETE FROM survey_segments WHERE import_id=?").run(importId);
   db.prepare("DELETE FROM survey_assets WHERE import_id=?").run(importId);
