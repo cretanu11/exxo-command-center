@@ -709,9 +709,9 @@ app.get("/api/brief", async (req, res, next) => {
     next(error);
   }
 });
-app.post("/api/voice/parse", (req, res) => {
-  const parsed = parseVoiceText(req.body.text || "");
-  const projectId = req.body.projectId || "corbii";
+// Contextul unei propoziții dictate: căminul, bifele lui, tronsonul (în orice
+// sens) și articolul de deviz pe care s-ar așeza cantitatea.
+function voiceContext(projectId, parsed) {
   const asset = parsed.assetCode
     ? row(
         "SELECT * FROM survey_assets WHERE project_id=? AND code=? ORDER BY id DESC",
@@ -729,22 +729,52 @@ app.post("/api/voice/parse", (req, res) => {
   const segment =
     parsed.fromCode && parsed.toCode
       ? row(
-          "SELECT * FROM survey_segments WHERE project_id=? AND from_code=? AND to_code=?",
+          "SELECT * FROM survey_segments WHERE project_id=? AND ((from_code=? AND to_code=?) OR (from_code=? AND to_code=?)) ORDER BY id DESC",
           projectId,
           parsed.fromCode,
           parsed.toCode,
+          parsed.toCode,
+          parsed.fromCode,
         )
       : asset
         ? row(
-            "SELECT * FROM survey_segments WHERE project_id=? AND (from_code=? OR to_code=?) LIMIT 1",
+            "SELECT * FROM survey_segments WHERE project_id=? AND (from_code=? OR to_code=?) AND category!='racord' LIMIT 1",
             projectId,
             asset.code,
             asset.code,
           )
         : null;
+  const item = segment
+    ? matchEstimateItem(estimateItemsFor(projectId, { includePlan: true }), {
+        kind: "pipe",
+        unit: "ml",
+        dn: segment.dn,
+        material: segment.material,
+        category: segment.category,
+        description: segment.category === "racord" ? "racord" : "",
+      })?.item || null
+    : null;
+  const journal = parsed.journal
+    ? {
+        ...parsed.journal,
+        segmentId: segment?.id || null,
+        fromCode: segment?.from_code || parsed.journal.fromCode,
+        toCode: segment?.to_code || parsed.journal.toCode,
+        quantity: parsed.journal.quantity ?? (segment ? Math.round(segment.length_m * 10) / 10 : null),
+        itemId: item?.id || null,
+        itemDescription: item?.description || "",
+      }
+    : null;
+  return { asset, checks, segment, journal };
+}
+app.post("/api/voice/parse", (req, res) => {
+  const parsed = parseVoiceText(req.body.text || "");
+  const projectId = req.body.projectId || "corbii";
+  const { asset, checks, segment, journal } = voiceContext(projectId, parsed);
   const speak = speakFromField({ parsed, asset, checks, segment });
   res.json({
     ...parsed,
+    journal,
     speak,
     slope: segment?.slope ?? asset?.slope ?? null,
     ready: !!(
@@ -3680,28 +3710,8 @@ app.post("/api/voice/transcribe", upload.single("file"), (req, res, next) => {
     }
     const parsed = parseVoiceText(text);
     const projectId = req.body.projectId || "corbii";
-    const asset = parsed.assetCode
-      ? row(
-          "SELECT * FROM survey_assets WHERE project_id=? AND code=? ORDER BY id DESC",
-          projectId,
-          parsed.assetCode,
-        )
-      : null;
-    const checks = asset
-      ? row(
-          "SELECT * FROM hidden_work_checks WHERE project_id=? AND asset_code=?",
-          projectId,
-          asset.code,
-        )
-      : null;
-    const segment = asset
-      ? row(
-          "SELECT * FROM survey_segments WHERE project_id=? AND (from_code=? OR to_code=?) LIMIT 1",
-          projectId,
-          asset.code,
-          asset.code,
-        )
-      : null;
+    const { asset, checks, segment, journal } = voiceContext(projectId, parsed);
+    parsed.journal = journal;
     const speak = speakFromField({ parsed, asset, checks, segment });
     const dest = saveUpload(dataDir, req.file, "voice");
     db.prepare(

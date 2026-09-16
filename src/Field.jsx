@@ -29,6 +29,67 @@ export default function Field({ live, reload, list, weather, go }) {
   const stepFileRef = useRef(null);
   const [signRole, setSignRole] = useState("Șef echipă");
   const [signName, setSignName] = useState("");
+  const [draft, setDraft] = useState(null);
+  function proposeJournal(parsed) {
+    const j = parsed?.journal;
+    if (!j) return;
+    if (!j.fromCode && j.quantity == null && !j.people && !j.equipment) return;
+    setDraft({
+      ...j,
+      quantity: j.quantity ?? "",
+      people: j.people ?? "",
+      equipmentHours: j.equipmentHours ?? "",
+    });
+  }
+  async function saveDraft() {
+    if (!draft) return;
+    const people = Number(draft.people) || 0;
+    const body = {
+      projectId,
+      workDate: draft.workDate,
+      team: people ? `${people} oameni` : "",
+      equipment: draft.equipment || "",
+      notes: `${draft.activity ? draft.activity + " · " : ""}${draft.notes || ""}`.trim(),
+      segmentId: draft.segmentId || null,
+      fromCode: draft.fromCode || "",
+      toCode: draft.toCode || "",
+      crew: Array.from({ length: people }, (_, i) => ({ person: `Muncitor ${i + 1}`, hours: 8 })),
+      equipmentHours:
+        draft.equipment && Number(draft.equipmentHours)
+          ? [{ name: draft.equipment, hours: Number(draft.equipmentHours), rate: 0 }]
+          : [],
+      materials: (draft.materials || []).map((m) => ({
+        code: "",
+        name: m.name,
+        unit: m.unit,
+        quantity: m.quantity,
+        unitPrice: 0,
+      })),
+      costs: { labor: 0, equipment: 0, materials: 0, fuel: 0 },
+      quantities:
+        Number(draft.quantity) > 0
+          ? [
+              {
+                itemId: draft.itemId || null,
+                description: draft.itemDescription || draft.activity || "Lucrare dictată",
+                quantity: Number(draft.quantity),
+                unit: "ml",
+              },
+            ]
+          : [],
+    };
+    const r = await fetch("/api/logs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) return setNotice("Jurnalul nu s-a putut salva.");
+    setDraft(null);
+    reload?.();
+    const msg = `Jurnal salvat: ${draft.fromCode && draft.toCode ? `${draft.fromCode} → ${draft.toCode}` : draft.fromCode || "fără tronson"}${Number(draft.quantity) ? `, ${draft.quantity} metri` : ""}${people ? `, ${people} oameni` : ""}.`;
+    setNotice(msg);
+    speakRo(msg);
+  }
   useEffect(() => {
     fetch(`/api/topo?projectId=${projectId}`)
       .then((r) => r.json())
@@ -208,6 +269,7 @@ export default function Field({ live, reload, list, weather, go }) {
           const hit = assets.find((a) => a.code === parsed.assetCode);
           if (hit) setAssetId(hit.id);
         }
+        proposeJournal(parsed);
       };
       recRef.current = rec;
       rec.start();
@@ -251,6 +313,7 @@ export default function Field({ live, reload, list, weather, go }) {
       }
       if (parsed.speak) speakRo(parsed.speak);
       setNotice(parsed.speak || parsed.summary || text);
+      proposeJournal(parsed);
     };
     rec.start();
   }
@@ -455,6 +518,82 @@ export default function Field({ live, reload, list, weather, go }) {
       </div>
       {said ? <p className="fieldSaid">„{said}”</p> : null}
       {notice ? <p className="fieldNotice">{notice}</p> : null}
+      {draft ? (
+        <div className="voiceDraft">
+          <strong>Jurnal propus din voce</strong>
+          <label>
+            Tronson
+            <span>
+              <input
+                value={draft.fromCode}
+                onChange={(e) => setDraft({ ...draft, fromCode: e.target.value.toUpperCase(), segmentId: null })}
+                placeholder="de la"
+              />
+              →
+              <input
+                value={draft.toCode}
+                onChange={(e) => setDraft({ ...draft, toCode: e.target.value.toUpperCase(), segmentId: null })}
+                placeholder="până la"
+              />
+            </span>
+          </label>
+          <label>
+            Metri executați
+            <input
+              type="number"
+              inputMode="decimal"
+              value={draft.quantity}
+              onChange={(e) => setDraft({ ...draft, quantity: e.target.value })}
+            />
+          </label>
+          <label>
+            Oameni
+            <input
+              type="number"
+              inputMode="numeric"
+              value={draft.people}
+              onChange={(e) => setDraft({ ...draft, people: e.target.value })}
+            />
+          </label>
+          <label>
+            Utilaj și ore
+            <span>
+              <input
+                value={draft.equipment}
+                onChange={(e) => setDraft({ ...draft, equipment: e.target.value })}
+                placeholder="excavator"
+              />
+              <input
+                type="number"
+                inputMode="decimal"
+                value={draft.equipmentHours}
+                onChange={(e) => setDraft({ ...draft, equipmentHours: e.target.value })}
+                placeholder="ore"
+              />
+            </span>
+          </label>
+          <label>
+            Activitate
+            <input
+              value={draft.activity}
+              onChange={(e) => setDraft({ ...draft, activity: e.target.value })}
+            />
+          </label>
+          <small>
+            {draft.workDate}
+            {draft.itemDescription ? ` · articol: ${draft.itemDescription}` : " · fără articol de deviz (intră ca lucrare fără poziție)"}
+            {draft.materials?.length ? ` · ${draft.materials.map((m) => `${m.quantity} ${m.name}`).join(", ")}` : ""}
+          </small>
+          <div>
+            <button className="primary" onClick={saveDraft}>
+              <I.CheckCircle2 /> Salvează jurnalul
+            </button>
+            <button className="fieldGhost" onClick={() => setDraft(null)}>
+              Renunță
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="fieldMeta">
         <span>
           Capac: {asset.cover_elevation ?? "nespecificat"}

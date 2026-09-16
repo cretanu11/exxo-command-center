@@ -461,31 +461,89 @@ export function detectAssetCode(text = "") {
   return match ? match[0] : "";
 }
 
+const EQUIPMENT_RE =
+  /(buldoexcavator|miniexcavator|excavator|cilindru compactor|compactor|cilindru|plac[ăa] vibratoare|mai compactor|camion|basculant[ăa]|autobasculant[ăa]|autoutilitar[ăa]|macara|pomp[ăa] de ap[ăa]|motopomp[ăa]|generator)/i;
+const ACTIVITY_WORDS = [
+  [/s[ăa]p(at|[ăa]tur)/i, "săpătură"],
+  [/pat de nisip|strat suport/i, "pat de nisip"],
+  [/poz(at|are)|mont(at|aj) (de )?(tub|țeav|teav|conduct)/i, "pozare conductă"],
+  [/prob[ăa] (de )?(etan[șs]eitate|presiune)/i, "probă de etanșeitate"],
+  [/compact(at|are)/i, "compactare"],
+  [/astup(at|are)|umplut(ur[ăa])?/i, "umplutură"],
+  [/c[ăa]min/i, "cămin"],
+  [/gur[ăa] de scurgere|guri de scurgere/i, "guri de scurgere"],
+  [/racord/i, "racord"],
+  [/refacere|asfalt/i, "refacere sistem rutier"],
+];
+
+// Transformă o propoziție dictată în șantier („azi am pozat CP7 CP8, 28 de
+// metri, 4 oameni, excavator 6 ore, 30 de tuburi”) într-o ciornă de jurnal.
 export function parseVoiceText(text = "") {
   const raw = String(text);
-  const codes = [
-    ...raw.toUpperCase().matchAll(/\b(CM|CP)\d+(?:\.\d+)?\b/g),
-  ].map((m) => m[0]);
-  const qty = raw.match(/(\d+(?:[.,]\d+)?)\s*(ml|m|metri|metro)/i);
-  const hours = raw.match(/(\d+(?:[.,]\d+)?)\s*(ore|oră|h)\b/i);
+  const normalized = raw
+    .toUpperCase()
+    .replace(/\b(CM|CP|GS|SH|C)\s+(\d)/g, "$1$2")
+    .replace(/\b(CM|CP|GS|SH|C)(\d+),(\d+)\b/g, "$1$2.$3");
+  const codes = [...normalized.matchAll(/\b(CM|CP|GS|SH)\d+(?:\.\d+)?\b|\bC\d{1,3}(?:\.\d+)?\b/g)].map(
+    (m) => m[0],
+  );
+  const num = (v) => (v == null ? null : Number(String(v).replace(",", ".")));
+  const qty = raw.match(/(\d+(?:[.,]\d+)?)\s*(?:de\s+)?(ml|m\b|metri|metru|metro)/i);
+  const people = raw.match(/(\d+)\s*(?:de\s+)?(oameni|persoane|muncitori|om\b|b[ăa]ie[țt]i)/i);
+  const equipmentMatch = raw.match(EQUIPMENT_RE);
+  const hours = raw.match(/(\d+(?:[.,]\d+)?)\s*(ore|or[ăa]|h)\b/i);
+  const materials = [
+    ...raw.matchAll(/(\d+)\s*(?:de\s+)?(tuburi|tub|[țt]evi|[țt]eav[ăa]|buc[ăa][țt]i|buc\b|saci|m[cp]\b|metri cubi)/gi),
+  ].map((m) => ({
+    quantity: Number(m[1]),
+    unit: /m[cp]|cubi/i.test(m[2]) ? "mc" : "buc",
+    name: /tub|[țt]e/i.test(m[2]) ? "tuburi" : m[2].toLowerCase(),
+  }));
+  const activities = ACTIVITY_WORDS.filter(([re]) => re.test(raw)).map(([, label]) => label);
+  const yesterday = /\bieri\b/i.test(raw);
+  const workDate = new Date(Date.now() - (yesterday ? 86400000 : 0)).toISOString().slice(0, 10);
   const fromCode = codes[0] || "";
   const toCode = codes[1] || "";
+  const quantity = qty ? num(qty[1]) : null;
+  const equipment = equipmentMatch ? equipmentMatch[1].toLowerCase() : "";
+  const equipmentHours = hours ? num(hours[1]) : null;
+  const journal =
+    fromCode || quantity != null || people || equipment || materials.length
+      ? {
+          fromCode,
+          toCode,
+          quantity,
+          unit: quantity != null ? "ml" : "",
+          people: people ? Number(people[1]) : null,
+          equipment,
+          equipmentHours,
+          materials,
+          activity: activities.join(", "),
+          workDate,
+          notes: raw,
+        }
+      : null;
   return {
     text: raw,
     fromCode,
     toCode,
     assetCode: fromCode,
-    quantity: qty ? Number(qty[1].replace(",", ".")) : null,
-    unit: qty ? "ml" : "",
-    hours: hours ? Number(hours[1].replace(",", ".")) : null,
-    activity: raw,
-    summary: [
-      fromCode && toCode ? `${fromCode} → ${toCode}` : fromCode,
-      qty ? `${qty[1]} ml` : "",
-      hours ? `${hours[1]} h utilaj` : "",
-    ]
-      .filter(Boolean)
-      .join(" · ") || raw,
+    quantity,
+    unit: quantity != null ? "ml" : "",
+    hours: equipmentHours,
+    activity: activities.join(", ") || raw,
+    journal,
+    summary:
+      [
+        fromCode && toCode ? `${fromCode} → ${toCode}` : fromCode,
+        quantity != null ? `${quantity} ml` : "",
+        people ? `${people[1]} oameni` : "",
+        equipment ? `${equipment}${equipmentHours != null ? ` ${equipmentHours} h` : ""}` : hours ? `${hours[1]} h utilaj` : "",
+        ...materials.map((m) => `${m.quantity} ${m.name}`),
+        activities.length ? activities.join(", ") : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || raw,
   };
 }
 
@@ -503,6 +561,9 @@ export function speakFromField({ parsed, asset, checks, segment }) {
     return `Stop. Contrapantă pe ${code || "tronson"}. Nu astupa.`;
   if (slope != null && slope < 0.4)
     return `Stop. Pantă ${Number(slope).toFixed(2)} la sută. Sub toleranță. Nu astupa.`;
+  const j = parsed?.journal;
+  if (j && (j.toCode || j.quantity != null || j.people))
+    return `Jurnal pregătit: ${j.fromCode || "tronson"}${j.toCode ? ` către ${j.toCode}` : ""}${j.quantity != null ? `, ${Number(j.quantity).toFixed(0)} metri` : ""}${j.people ? `, ${j.people} oameni` : ""}. Verifică și salvează.`;
   if (code && checks && !missing.length && slope != null)
     return `${code}, pantă ${Number(slope).toFixed(1)}, poți astupa.`;
   if (code && checks && !missing.length)
