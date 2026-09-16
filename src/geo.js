@@ -18,8 +18,7 @@ export function haversine(a, b) {
 }
 export function bearing(from, to) {
   if (!from || !to) return 0;
-  const y =
-      Math.sin(toRad(to.lon - from.lon)) * Math.cos(toRad(to.lat)),
+  const y = Math.sin(toRad(to.lon - from.lon)) * Math.cos(toRad(to.lat)),
     x =
       Math.cos(toRad(from.lat)) * Math.sin(toRad(to.lat)) -
       Math.sin(toRad(from.lat)) *
@@ -50,8 +49,10 @@ export function nextAlong(asset, assets, segments, fix) {
   if (!asset) return null;
   const candidates = (segments || [])
     .map((s) => {
-      const forward = s.from_asset_id === asset.id || s.from_code === asset.code;
-      const backward = !forward && (s.to_asset_id === asset.id || s.to_code === asset.code);
+      const forward =
+        s.from_asset_id === asset.id || s.from_code === asset.code;
+      const backward =
+        !forward && (s.to_asset_id === asset.id || s.to_code === asset.code);
       if (!forward && !backward) return null;
       const target = (assets || []).find(
         (a) =>
@@ -85,4 +86,33 @@ export function headingFromEvent(e) {
   if (e?.webkitCompassHeading != null) return e.webkitCompassHeading;
   if (e?.alpha == null) return null;
   return (360 - e.alpha) % 360;
+}
+
+// Direcția în care privește camera din spate. Spre deosebire de simplul
+// 360 - alpha (corect doar cu telefonul culcat), formula folosește toate cele
+// trei axe și rămâne corectă când telefonul este ținut vertical sau landscape.
+export function cameraHeadingFromEvent(e) {
+  if (!e) return null;
+  let alpha = e.alpha;
+  if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0)
+    alpha = 360 - e.webkitCompassHeading;
+  if (alpha == null || e.beta == null || e.gamma == null)
+    return headingFromEvent(e);
+
+  const rad = Math.PI / 180,
+    x = e.beta * rad,
+    y = e.gamma * rad,
+    z = alpha * rad,
+    cX = Math.cos(x),
+    cY = Math.cos(y),
+    cZ = Math.cos(z),
+    sX = Math.sin(x),
+    sY = Math.sin(y),
+    sZ = Math.sin(z),
+    cameraEast = -cZ * sY - sZ * sX * cY,
+    cameraNorth = -sZ * sY + cZ * sX * cY;
+
+  if (Math.abs(cameraEast) + Math.abs(cameraNorth) < 1e-8)
+    return headingFromEvent(e);
+  return (toDeg(Math.atan2(cameraEast, cameraNorth)) + 360) % 360;
 }

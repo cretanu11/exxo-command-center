@@ -70,6 +70,9 @@ button {
   border-right: 1px solid var(--line);
   padding: 22px 11px;
   z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .logo {
   text-align: center;
@@ -102,6 +105,15 @@ nav {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+.app > aside > nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
 }
 nav button {
   border: 0;
@@ -141,9 +153,9 @@ nav button.active {
   box-shadow: inset 2px 0 var(--amber);
 }
 .asideFoot {
-  position: absolute;
-  bottom: 22px;
-  left: 25px;
+  position: static;
+  flex: 0 0 auto;
+  margin: 14px 14px 0;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
@@ -395,6 +407,7 @@ a.docRow {
   position: absolute;
   top: 12px;
   right: 12px;
+  z-index: 2;
   width: 44px;
   height: 44px;
   border-radius: 50%;
@@ -486,6 +499,28 @@ a.docRow {
 }
 .arCam canvas {
   z-index: 1;
+}
+.arFlip {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid rgba(249, 187, 54, 0.7);
+  border-radius: 9px;
+  background: rgba(5, 8, 12, 0.78);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+}
+.arFlip svg {
+  width: 17px;
+  height: 17px;
 }
 .arHint {
   position: absolute;

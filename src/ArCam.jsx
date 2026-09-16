@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as I from "lucide-react";
-import { bearing, haversine, headingFromEvent, wrapDelta } from "./geo.js";
+import {
+  bearing,
+  cameraHeadingFromEvent,
+  haversine,
+  wrapDelta,
+} from "./geo.js";
 
 const FOV = 58;
 
@@ -8,10 +13,19 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
   const videoRef = useRef(null),
     canvasRef = useRef(null),
     streamRef = useRef(null),
-    state = useRef({ heading: 0, pos: null, frontFacing: false, absoluteSeen: false });
+    state = useRef({
+      heading: 0,
+      pos: null,
+      frontFacing: false,
+      absoluteSeen: false,
+    });
   const [started, setStarted] = useState(false),
     [ready, setReady] = useState(false),
-    [msg, setMsg] = useState("");
+    [msg, setMsg] = useState(""),
+    [headingOffset, setHeadingOffset] = useState(
+      () => Number(localStorage.getItem("exxo_ar_heading_offset")) || 0,
+    );
+  const headingOffsetRef = useRef(headingOffset);
 
   useEffect(() => {
     document.body.classList.add("hud-open");
@@ -19,7 +33,7 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
       dead = false,
       geoId;
     const onOri = (e) => {
-      const h = headingFromEvent(e);
+      const h = cameraHeadingFromEvent(e);
       if (h != null) {
         state.current.absoluteSeen = true;
         state.current.heading = h;
@@ -27,7 +41,7 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
     };
     const onOriFallback = (e) => {
       if (state.current.absoluteSeen && e.absolute !== true) return;
-      const h = headingFromEvent(e);
+      const h = cameraHeadingFromEvent(e);
       if (h != null) state.current.heading = h;
     };
     addEventListener("deviceorientationabsolute", onOri, true);
@@ -56,8 +70,8 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
         // Camera față privește opus direcției fizice a telefonului:
         // rotim axul de referință cu 180° ca markerele să rămână corecte.
         const head = state.current.frontFacing
-          ? (state.current.heading + 180) % 360
-          : state.current.heading;
+          ? (state.current.heading + headingOffsetRef.current + 180) % 360
+          : (state.current.heading + headingOffsetRef.current) % 360;
         ctx.strokeStyle = "rgba(249,187,54,0.85)";
         ctx.fillStyle = "#f9bb36";
         ctx.font = `${13 * devicePixelRatio}px Manrope, sans-serif`;
@@ -135,6 +149,13 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
     };
   }, [assets, segments]);
 
+  function flipHeading() {
+    const next = headingOffset === 180 ? 0 : 180;
+    headingOffsetRef.current = next;
+    setHeadingOffset(next);
+    localStorage.setItem("exxo_ar_heading_offset", String(next));
+  }
+
   async function start() {
     // Trebuie apelat sincron, direct dintr-un tap: pe iOS,
     // requestPermission() e ignorat/respins dacă rulează în afara
@@ -200,6 +221,9 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
       <canvas ref={canvasRef} />
       <button className="hudClose" onClick={onClose}>
         <I.X />
+      </button>
+      <button className="arFlip" onClick={flipHeading}>
+        <I.RotateCcw /> Inversează direcția
       </button>
       <p className="arHint">{ready ? "Ax DXF peste camera live" : msg}</p>
     </div>
