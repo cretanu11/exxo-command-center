@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { acceptFix, cameraHeadingFromEvent } from "../src/geo.js";
+import {
+  acceptFix,
+  cameraHeadingFromEvent,
+  distanceToPath,
+} from "../src/geo.js";
+
+test("offset is measured against the bent DXF route, not the straight chord", () => {
+  // Traseu în L: 100 m spre est, apoi 100 m spre nord (la ~44.5°N, 1° lon ≈ 79.4 km).
+  const dLon = 100 / (111320 * Math.cos((44.5 * Math.PI) / 180));
+  const dLat = 100 / 110540;
+  const route = [
+    [25.4, 44.5],
+    [25.4 + dLon, 44.5],
+    [25.4 + dLon, 44.5 + dLat],
+  ];
+  const onCorner = { lat: 44.5, lon: 25.4 + dLon };
+  assert.ok(distanceToPath(onCorner, route) < 0.5);
+  const midChord = { lat: 44.5 + dLat / 2, lon: 25.4 + dLon / 2 };
+  assert.ok(Math.abs(distanceToPath(midChord, route) - 50) < 1);
+  assert.equal(distanceToPath(onCorner, [[25.4, 44.5]]), null);
+});
 
 test("a coarse network fix does not replace a fresh precise GPS fix", () => {
   const good = { lat: 44.5, lon: 25.4, acc: 6, at: 1000 };

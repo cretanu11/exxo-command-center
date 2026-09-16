@@ -746,14 +746,19 @@ app.get("/api/radar", async (req, res, next) => {
     const r = await fetch("https://api.rainviewer.com/public/weather-maps.json");
     if (!r.ok) throw Error("Radar indisponibil.");
     const d = await r.json();
-    const frames = [...(d?.radar?.past || []), ...(d?.radar?.nowcast || [])];
+    const host = d?.host || "https://tilecache.rainviewer.com";
+    // API v2: tile-urile se cer după `path` (hash), nu după timestamp — altfel 410.
+    const frames = [...(d?.radar?.past || []), ...(d?.radar?.nowcast || [])].filter(
+      (f) => f.path,
+    );
     const slice = frames.slice(-8);
+    res.set("Cache-Control", "public, max-age=120");
     res.json({
       time: slice.at(-1)?.time || null,
       maxzoom: 7,
       frames: slice.map((f) => ({
         time: f.time,
-        tiles: `https://tilecache.rainviewer.com/v2/radar/${f.time}/256/{z}/{x}/{y}/2/1_1.png`,
+        tiles: `${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,
       })),
     });
   } catch (error) {

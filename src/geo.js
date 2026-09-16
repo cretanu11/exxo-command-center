@@ -82,6 +82,27 @@ export function crossTrack(pos, a, b) {
   const br12 = toRad(bearing(a, b));
   return Math.asin(Math.sin(d13 / 6371000) * Math.sin(br13 - br12)) * 6371000;
 }
+// Distanța (m) de la poziție până la traseul real al tronsonului (polilinie
+// lon/lat din DXF), nu până la linia dreaptă cămin–cămin.
+export function distanceToPath(pos, coords) {
+  if (!pos || !Array.isArray(coords) || coords.length < 2) return null;
+  const kx = 111320 * Math.cos(toRad(pos.lat)),
+    ky = 110540;
+  const pts = coords
+    .filter((c) => Array.isArray(c) && Number.isFinite(c[0]))
+    .map((c) => [(c[0] - pos.lon) * kx, (c[1] - pos.lat) * ky]);
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1],
+      [bx, by] = pts[i];
+    const dx = bx - ax,
+      dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return Number.isFinite(best) ? best : null;
+}
 // Primele fix-uri de pe telefon vin de la rețea (sute de metri). Nu lăsăm
 // un fix slab să înlocuiască unul bun decât dacă cel bun s-a învechit.
 export function acceptFix(prev, next, now = Date.now()) {

@@ -145,6 +145,76 @@ function makeSurface(covers, fallback) {
   };
 }
 
+// Profil longitudinal al tronsonului: teren (CT) și radier (CR) proiectat,
+// plus radierul măsurat dacă există. Exagerare verticală automată.
+function Profile({ segment, assets }) {
+  const from = assets.find((a) => a.id === segment.from_asset_id);
+  const to = assets.find((a) => a.id === segment.to_asset_id);
+  const ctA = from?.cover_elevation,
+    ctB = to?.cover_elevation,
+    crA = segment.invert_from ?? from?.invert_elevation,
+    crB = segment.invert_to ?? to?.invert_elevation;
+  if ([ctA, ctB, crA, crB].some((v) => v == null))
+    return <span>Profil indisponibil: lipsesc cote CT/CR.</span>;
+  const W = 220,
+    H = 78,
+    px = 34,
+    py = 10;
+  const measured = [from?.measured_z, to?.measured_z];
+  const zs = [ctA, ctB, crA, crB, ...measured.filter((v) => v != null)];
+  const zMin = Math.min(...zs),
+    zMax = Math.max(...zs);
+  const y = (z) =>
+    py + (1 - (z - zMin) / Math.max(0.5, zMax - zMin)) * (H - 2 * py);
+  const x0 = px,
+    x1 = W - px;
+  return (
+    <svg className="twinProfile" viewBox={`0 0 ${W} ${H}`} role="img">
+      <polygon
+        points={`${x0},${y(ctA)} ${x1},${y(ctB)} ${x1},${y(crB)} ${x0},${y(crA)}`}
+        fill="#f9bb3614"
+      />
+      <line
+        x1={x0}
+        y1={y(ctA)}
+        x2={x1}
+        y2={y(ctB)}
+        stroke="#8fa0ad"
+        strokeWidth="1.5"
+      />
+      <line
+        x1={x0}
+        y1={y(crA)}
+        x2={x1}
+        y2={y(crB)}
+        stroke="#f9bb36"
+        strokeWidth="2"
+      />
+      {measured.map((z, i) =>
+        z != null ? (
+          <circle key={i} cx={i ? x1 : x0} cy={y(z)} r="3" fill="#42d88b" />
+        ) : null,
+      )}
+      <text x={x0 - 4} y={y(ctA) + 3} textAnchor="end">
+        {ctA.toFixed(2)}
+      </text>
+      <text x={x0 - 4} y={y(crA) + 3} textAnchor="end">
+        {crA.toFixed(2)}
+      </text>
+      <text x={x1 + 4} y={y(ctB) + 3}>
+        {ctB.toFixed(2)}
+      </text>
+      <text x={x1 + 4} y={y(crB) + 3}>
+        {crB.toFixed(2)}
+      </text>
+      <text x={(x0 + x1) / 2} y={H - 1} textAnchor="middle" className="muted">
+        {segment.from_code} → {segment.to_code} · {(ctA - crA).toFixed(2)} m /{" "}
+        {(ctB - crB).toFixed(2)} m adâncime
+      </text>
+    </svg>
+  );
+}
+
 function disposeScene(scene) {
   scene.traverse((obj) => {
     obj.geometry?.dispose?.();
@@ -169,6 +239,7 @@ export default function Twin({
 }) {
   const el = useRef(null);
   const stateRef = useRef({});
+  const cameraRef = useRef(null);
   const hoverRef = useRef(null);
   const selectedRef = useRef(selectedAsset);
   selectedRef.current = selectedAsset;
@@ -471,8 +542,17 @@ export default function Twin({
 
     // Cadrare pe rețea; pe selecție camera alunecă spre cămin fără să sară.
     const home = new THREE.Vector3(0, 0, 0);
-    camera.position.set(radius * 0.55, radius * 0.7, radius * 0.85);
-    controls.target.copy(home);
+    const saved = cameraRef.current;
+    if (saved && saved.assets === assets) {
+      // Schimbarea scării verticale reconstruiește scena: păstrăm camera,
+      // scalând doar înălțimile cu noul factor.
+      const k = vz / saved.vz;
+      camera.position.set(saved.pos.x, saved.pos.y * k, saved.pos.z);
+      controls.target.set(saved.target.x, saved.target.y * k, saved.target.z);
+    } else {
+      camera.position.set(radius * 0.55, radius * 0.7, radius * 0.85);
+      controls.target.copy(home);
+    }
     let flyTo = null;
 
     const raycaster = new THREE.Raycaster();
@@ -579,6 +659,12 @@ export default function Twin({
     const ro = new ResizeObserver(onResize);
     ro.observe(host);
     return () => {
+      cameraRef.current = {
+        assets,
+        vz,
+        pos: camera.position.clone(),
+        target: controls.target.clone(),
+      };
       stateRef.current.dead = true;
       cancelAnimationFrame(frame);
       ro.disconnect();
@@ -723,6 +809,7 @@ export default function Twin({
           <span className={pipeInfo.status === "executed" ? "safeText" : ""}>
             {pipeInfo.status === "executed" ? "Executat" : "Planificat"}
           </span>
+          <Profile segment={pipeInfo} assets={assets} />
         </div>
       ) : null}
       <div className="twinLegend">

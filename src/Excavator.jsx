@@ -3,6 +3,7 @@ import * as I from "lucide-react";
 import {
   acceptFix,
   crossTrack,
+  distanceToPath,
   haversine,
   nearestAsset,
   nextAlong,
@@ -42,11 +43,13 @@ export default function Excavator({ assets = [], segments = [], onClose }) {
   const to = nxt?.asset;
   const distNext =
     fix && to ? haversine(fix, { lat: to.lat, lon: to.lon }) : hit?.dist;
+  const route = nxt?.segment?.geojson?.geometry?.coordinates;
   const offset =
     fix && here && to
-      ? Math.abs(
+      ? (distanceToPath(fix, route) ??
+        Math.abs(
           crossTrack(fix, { lat: here.lat, lon: here.lon }, { lat: to.lat, lon: to.lon }),
-        )
+        ))
       : null;
   const invert = here?.invert_elevation;
   const ok =

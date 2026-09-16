@@ -823,6 +823,16 @@ body.hud-open .brainFab {
 .twinPipeInfo span {
   color: var(--muted);
 }
+.twinProfile {
+  width: 220px;
+  max-width: 100%;
+  margin-top: 6px;
+  font: 500 8px "DM Sans", sans-serif;
+  fill: var(--text);
+}
+.twinProfile .muted {
+  fill: var(--muted);
+}
 .twinPipeClose {
   position: absolute;
   top: 6px;

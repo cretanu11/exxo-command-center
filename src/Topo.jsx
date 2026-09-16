@@ -29,6 +29,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { queueTopoPush } from "./offlineQueue.js";
+import { nearestAsset } from "./geo.js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./topo.css";
 const Twin = React.lazy(() => import("./Twin.jsx"));
@@ -234,7 +235,7 @@ function TopoMap({
       attributionControl: false,
       style: {
         version: 8,
-        glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+        glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
         sources: {
           osm: {
             type: "raster",
@@ -407,33 +408,40 @@ function TopoMap({
       };
       map.on("click", "planned-segments", pickSegment);
       map.on("click", "executed-segments", pickSegment);
-      fetch("/api/radar")
-        .then((r) => r.json())
-        .then((d) => {
-          const frames = d.frames || [];
-          let i = 0;
-          const paint = () => {
-            if (!map.getSource("radar") || !frames.length) return;
-            if (!radarRef.current) {
-              map.setLayoutProperty("radar", "visibility", "none");
-              return;
-            }
-            map.setLayoutProperty("radar", "visibility", "visible");
-            const frame = frames[i % frames.length];
-            const src = map.getSource("radar");
-            if (typeof src.setTiles === "function") src.setTiles([frame.tiles]);
-            i += 1;
-          };
-          paint();
-          map._radarTimer = setInterval(paint, 700);
-        })
-        .catch(() => {});
+      // Cadrele RainViewer expiră după ~2 h; le reîmprospătăm periodic.
+      let frames = [],
+        i = 0;
+      const refreshFrames = () =>
+        fetch("/api/radar")
+          .then((r) => (r.ok ? r.json() : { frames: [] }))
+          .then((d) => {
+            frames = d.frames || [];
+          })
+          .catch(() => {
+            frames = [];
+          });
+      const paint = () => {
+        if (!map.getSource("radar")) return;
+        if (!radarRef.current || !frames.length) {
+          map.setLayoutProperty("radar", "visibility", "none");
+          return;
+        }
+        map.setLayoutProperty("radar", "visibility", "visible");
+        const frame = frames[i % frames.length];
+        const src = map.getSource("radar");
+        if (typeof src.setTiles === "function") src.setTiles([frame.tiles]);
+        i += 1;
+      };
+      refreshFrames().then(paint);
+      map._radarTimer = setInterval(paint, 700);
+      map._radarRefresh = setInterval(refreshFrames, 5 * 60 * 1000);
       map.getCanvas().style.cursor = "crosshair";
       fittedRef.current = fitFeatureCollection(map, latestGeo);
     });
     mapRef.current = map;
     return () => {
       clearInterval(map._radarTimer);
+      clearInterval(map._radarRefresh);
       map.remove();
     };
   }, []);
@@ -815,7 +823,15 @@ export default function Topo({
           });
           if (!r.ok) throw Error();
           await load();
-          setNotice("Punct capturat și sincronizat.");
+          const near = nearestAsset(assets, {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+          });
+          setNotice(
+            near
+              ? `Punct capturat (GPS ±${Math.round(pos.coords.accuracy || 0)} m). Ecart față de ${near.asset.code} din DXF: ${near.dist.toFixed(1)} m.`
+              : "Punct capturat și sincronizat.",
+          );
         } catch {
           queueTopoPush({ clientId: crypto.randomUUID(), payload });
           setNotice("Punct salvat offline; va fi sincronizat automat.");
