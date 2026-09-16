@@ -60,7 +60,7 @@ import {
 import QRCode from "qrcode";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
-import { assetPage, trailerPage } from "./publicPages.mjs";
+import { assetPage, portalPage, trailerPage } from "./publicPages.mjs";
 
 // O eroare sincronă scăpată de Express (ex. într-un callback de stream,
 // un timer, sau înainte ca serverul să pornească) lasă procesul într-o
@@ -460,6 +460,7 @@ app.get("/api/auth/me", (req, res) => {
   });
 });
 const OFFICE_ONLY = [
+  "/api/portal",
   "/api/money",
   "/api/weekly",
   "/api/brief",
@@ -834,6 +835,86 @@ function publicAssetPayload(asset) {
     signatures: chain.signatures.map((s) => ({ role: s.role, name: s.name, at: s.created_at })),
   };
 }
+// Portal pentru beneficiar / diriginte: o pagină fără cont, cu link secret,
+// care arată exact ce arată și aplicația — nu un raport scris de mână.
+function portalToken(projectId, create = false) {
+  const key = `portal_token:${projectId}`;
+  let token = row("SELECT value FROM app_meta WHERE key=?", key)?.value;
+  if (!token && create) {
+    token = crypto.randomBytes(18).toString("base64url");
+    db.prepare("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)").run(key, token);
+  }
+  return token || null;
+}
+app.post("/api/portal/:projectId/link", (req, res, next) => {
+  try {
+    const projectId = req.params.projectId;
+    if (!projectById(projectId)) return res.sendStatus(404);
+    if (req.body?.rotate)
+      db.prepare("DELETE FROM app_meta WHERE key=?").run(`portal_token:${projectId}`);
+    const token = portalToken(projectId, true);
+    audit("portal", 0, req.body?.rotate ? "rotated" : "link", projectId);
+    res.json({ url: `${PUBLIC_URL}/p/${projectId}/portal?t=${token}` });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get("/p/:projectId/portal", (req, res, next) => {
+  try {
+    const projectId = req.params.projectId;
+    const token = portalToken(projectId);
+    if (!token || String(req.query.t || "") !== token)
+      return res.status(404).send("Link invalid sau expirat.");
+    const project = projectById(projectId);
+    const topo = topoState(projectId);
+    const segments = (topo.segments || []).filter((s) => s.category !== "racord");
+    const done = (s) => s.status === "executed" || s.status === "validated";
+    const totalMl = segments.reduce((s, x) => s + (x.length_m || 0), 0);
+    const doneMl = segments.filter(done).reduce((s, x) => s + (x.length_m || 0), 0);
+    const manholes = (topo.assets || []).filter((a) => !/gur[ăa] de scurgere/i.test(a.asset_type || ""));
+    const receptions = all("SELECT * FROM receptions WHERE project_id=? ORDER BY id DESC", projectId);
+    const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    const weekLogs = all("SELECT * FROM daily_logs WHERE project_id=? AND work_date>=? ORDER BY work_date DESC", projectId, since);
+    const weekMl = all(
+      "SELECT COALESCE(SUM(q.quantity),0) ml FROM executed_quantities q JOIN daily_logs l ON l.id=q.log_id WHERE l.project_id=? AND l.work_date>=? AND q.unit IN ('ml','m')",
+      projectId,
+      since,
+    )[0]?.ml || 0;
+    const photos = all(
+      "SELECT * FROM attachments WHERE project_id=? AND kind='photo' AND file_path LIKE '%evidence%' ORDER BY id DESC LIMIT 12",
+      projectId,
+    ).map((p) => ({ url: publicFile(p.file_path), caption: p.caption, at: p.created_at, step: p.step }));
+    const margins = computeMargins(db).projects.find((p) => p.projectId === projectId);
+    const issuesOpen = row("SELECT COUNT(*) n FROM issues WHERE project_id=? AND status!='Rezolvat'", projectId)?.n || 0;
+    const weather = row("SELECT summary FROM weather_snapshots WHERE project_id=? ORDER BY id DESC LIMIT 1", projectId)?.summary || "";
+    res.type("html").send(
+      portalPage({
+        project,
+        kpis: {
+          physical: totalMl ? Math.round((doneMl / totalMl) * 100) : 0,
+          doneMl,
+          totalMl,
+          manholesDone: manholes.filter((a) => done(a)).length,
+          manholesTotal: manholes.length,
+          receptions: receptions.length,
+          financial:
+            margins && margins.contract > 0 ? Math.round((margins.executedValue / margins.contract) * 100) : null,
+          issuesOpen,
+          weekLogs: weekLogs.length,
+          weekMl,
+        },
+        assets: topo.assets || [],
+        segments,
+        photos,
+        receptions: receptions.slice(0, 12).map((r) => ({ code: r.asset_code, at: r.closed_at || r.created_at, url: `/p/${projectId}/${encodeURIComponent(r.asset_code)}` })),
+        weather,
+        generatedAt: now(),
+      }),
+    );
+  } catch (error) {
+    next(error);
+  }
+});
 app.get("/p/:projectId/:code", (req, res) => {
   const asset = row(
     "SELECT * FROM survey_assets WHERE project_id=? AND code=? ORDER BY id DESC",

@@ -111,6 +111,102 @@ export function assetPage({ project, asset, photos, segment, steps = [], signatu
 </body></html>`;
 }
 
+function planSvg(assets, segments, width = 720, height = 420) {
+  const pts = assets.filter((a) => a.x != null && a.y != null);
+  if (!pts.length) return "";
+  const minX = Math.min(...pts.map((a) => a.x)),
+    maxX = Math.max(...pts.map((a) => a.x)),
+    minY = Math.min(...pts.map((a) => a.y)),
+    maxY = Math.max(...pts.map((a) => a.y));
+  const pad = 24;
+  const scale = Math.min((width - 2 * pad) / Math.max(1, maxX - minX), (height - 2 * pad) / Math.max(1, maxY - minY));
+  const sx = (x) => pad + (x - minX) * scale;
+  const sy = (y) => height - pad - (y - minY) * scale;
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const lines = segments
+    .map((s) => {
+      const a = byId.get(s.from_asset_id),
+        b = byId.get(s.to_asset_id);
+      if (!a || !b) return "";
+      const done = s.status === "executed" || s.status === "validated";
+      return `<line x1="${sx(a.x).toFixed(1)}" y1="${sy(a.y).toFixed(1)}" x2="${sx(b.x).toFixed(1)}" y2="${sy(b.y).toFixed(1)}" stroke="${done ? "#42d88b" : "#f9bb36"}" stroke-width="${done ? 4 : 2.5}" stroke-dasharray="${done ? "" : "6 4"}" stroke-linecap="round"/>`;
+    })
+    .join("");
+  const nodes = pts
+    .map((a) => {
+      const gully = /gur[ăa] de scurgere/i.test(a.asset_type || "");
+      const done = a.status === "executed" || a.status === "validated";
+      return gully
+        ? `<rect x="${(sx(a.x) - 2.5).toFixed(1)}" y="${(sy(a.y) - 2.5).toFixed(1)}" width="5" height="5" fill="#74b6ff"/>`
+        : `<circle cx="${sx(a.x).toFixed(1)}" cy="${sy(a.y).toFixed(1)}" r="5" fill="${done ? "#42d88b" : "#f9bb36"}" stroke="#081016" stroke-width="2"><title>${esc(a.code)}</title></circle>`;
+    })
+    .join("");
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Plan rețea">${lines}${nodes}</svg>`;
+}
+
+export function portalPage({ project, kpis, assets, segments, photos, receptions, weather, generatedAt }) {
+  const when = (iso) => (iso ? new Date(iso).toLocaleString("ro-RO") : "—");
+  const pct = (v) => (v == null ? "—" : `${v}%`);
+  return `<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="robots" content="noindex"/>
+<title>${esc(project?.name || "Șantier")} · stadiu lucrări · EXXO</title>
+<style>
+  :root{--bg:#081016;--panel:#101b23;--line:#1d2b34;--text:#f3f5f6;--muted:#8b9aa4;--gold:#f9bb36;--green:#42d88b;--blue:#74b6ff}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font-family:Manrope,system-ui,sans-serif}
+  header{padding:28px 22px 14px;border-bottom:1px solid var(--line)}
+  header small{letter-spacing:.18em;font-size:11px;color:var(--gold)}
+  h1{margin:8px 0 4px;font-size:34px;letter-spacing:-1px}
+  header p{margin:0;color:var(--muted)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;padding:18px 22px}
+  .kpis div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .kpis small{display:block;color:var(--muted);font-size:11px;letter-spacing:.06em}
+  .kpis b{display:block;font-size:28px;margin-top:4px}
+  .kpis .bar{height:6px;background:#1d2b34;border-radius:6px;margin-top:10px;overflow:hidden}
+  .kpis .bar i{display:block;height:100%;background:var(--green)}
+  h2{margin:0;padding:14px 22px 8px;font-size:13px;letter-spacing:.14em;color:var(--gold)}
+  .map{margin:0 22px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px}
+  .map svg{width:100%;height:auto;display:block}
+  .legend{display:flex;gap:16px;padding:8px 22px 0;color:var(--muted);font-size:12px}
+  .legend i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+  .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:0 22px}
+  .photos figure{margin:0}
+  .photos img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+  .photos figcaption{color:var(--muted);font-size:11px;margin-top:4px}
+  ul{list-style:none;margin:0;padding:0 22px}
+  ul li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+  ul li small{color:var(--muted)}
+  a{color:var(--gold)}
+  footer{padding:20px 22px 44px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <small>EXXO CONSTRUCT · STADIU LUCRĂRI</small>
+  <h1>${esc(project?.name || "Șantier")}</h1>
+  <p>${esc(project?.type || "")}${project?.county ? " · " + esc(project.county) : ""}${weather ? " · " + esc(weather) : ""} · actualizat ${esc(when(generatedAt))}</p>
+</header>
+<section class="kpis">
+  <div><small>PROGRES FIZIC</small><b>${pct(kpis.physical)}</b><div class="bar"><i style="width:${kpis.physical}%"></i></div><small>${kpis.doneMl.toFixed(0)} din ${kpis.totalMl.toFixed(0)} ml conductă</small></div>
+  <div><small>CĂMINE EXECUTATE</small><b>${kpis.manholesDone}/${kpis.manholesTotal}</b><small>${kpis.receptions} recepții închise cu dovezi</small></div>
+  <div><small>PROGRES FINANCIAR</small><b>${pct(kpis.financial)}</b><small>${kpis.financial == null ? "se afișează după importul devizului contractat" : "din valoarea contractului"}</small></div>
+  <div><small>ULTIMELE 7 ZILE</small><b>${kpis.weekLogs}</b><small>jurnale de teren · ${Number(kpis.weekMl).toFixed(0)} ml raportați</small></div>
+  <div><small>PROBLEME DESCHISE</small><b>${kpis.issuesOpen}</b><small>urmărite în aplicație</small></div>
+</section>
+<h2>PLAN REȚEA · EXECUTAT VS PLANIFICAT</h2>
+<div class="legend"><span><i style="background:#42d88b"></i>executat</span><span><i style="background:#f9bb36"></i>planificat</span><span><i style="background:#74b6ff;height:8px;width:8px"></i>guri de scurgere</span></div>
+<div class="map">${planSvg(assets, segments)}</div>
+<h2>RECEPȚII ÎNCHISE</h2>
+<ul>${receptions.length ? receptions.map((r) => `<li><a href="${esc(r.url)}">${esc(r.code)}</a><small>${esc(when(r.at))}</small></li>`).join("") : "<li><small>Nicio recepție închisă încă.</small></li>"}</ul>
+<h2>ULTIMELE FOTOGRAFII DE PE ȘANTIER</h2>
+<section class="photos">${photos.length ? photos.map((p) => `<figure><img src="${esc(p.url)}" alt="${esc(p.caption || "")}" loading="lazy"/><figcaption>${esc(p.caption || "")} · ${esc(when(p.at))}</figcaption></figure>`).join("") : "<p style='padding:0 22px;color:var(--muted)'>Nicio fotografie încă.</p>"}</section>
+<footer>Pagină generată automat din datele de execuție EXXO. Cotele și cantitățile vin din plan și din jurnalele de teren; nimic nu e introdus manual pentru această pagină. Link privat — nu îl distribuiți public.</footer>
+</body></html>`;
+}
+
 export function trailerPage({
   project,
   ml,

@@ -1137,6 +1137,25 @@ export default function Topo({
               onChange={addPhoto}
             />
           </label>
+          <button
+            className="secondary"
+            onClick={async () => {
+              const r = await fetch(`/api/portal/${projectId}/link`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: "{}",
+              });
+              const d = await r.json();
+              if (!r.ok) return setNotice(d.error || "Portalul nu e disponibil.");
+              try {
+                await navigator.clipboard?.writeText(d.url);
+              } catch {}
+              window.open(d.url, "_blank", "noopener");
+              setNotice(`Link portal beneficiar copiat: ${d.url}`);
+            }}
+          >
+            <Share2 /> Portal beneficiar
+          </button>
           <a className="primary" href={`/api/topo/package/${projectId}.zip`}>
             <FileArchive /> Dosar As-Built
           </a>
