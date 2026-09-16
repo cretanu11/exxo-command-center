@@ -564,6 +564,7 @@ export default function Topo({
     [brainAnswer, setBrainAnswer] = useState(""),
     [renaming, setRenaming] = useState(false),
     [renameValue, setRenameValue] = useState(""),
+    [boq, setBoq] = useState(null),
     fileRef = useRef(null),
     profileRef = useRef(null);
   const load = () =>
@@ -598,6 +599,12 @@ export default function Topo({
     if (data.points.length || data.imports.length)
       localStorage.setItem(`exxo-topo-${projectId}`, JSON.stringify(data));
   }, [data, projectId]);
+  useEffect(() => {
+    fetch(`/api/topo/boq?projectId=${projectId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setBoq)
+      .catch(() => {});
+  }, [projectId, data.segments?.length, data.assets?.length]);
   useEffect(() => {
     if (!online) return;
     const queue = JSON.parse(localStorage.getItem("exxo-topo-queue") || "[]");
@@ -1663,6 +1670,101 @@ export default function Topo({
           )}
         </section>
       </div>
+      {boq?.lines?.length ? (
+        <section className="panel boqPanel">
+          <div className="panelTitle">
+            <h2>
+              Plan → contract
+              <small>
+                {boq.contractItems
+                  ? `${boq.lines.filter((l) => l.item).length}/${boq.lines.length} linii din plan au articol în contract · plan ${boq.planValue.toFixed(0)} lei vs contract ${boq.contractValue.toFixed(0)} lei`
+                  : "Niciun deviz contractat importat — creează devizul teoretic din plan ca jurnalele să aibă pe ce articole să se așeze."}
+              </small>
+            </h2>
+            <div className="boqActions">
+              <button
+                className="secondary"
+                onClick={async () => {
+                  const r = await fetch("/api/estimates/from-plan", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ projectId }),
+                  });
+                  const d = await r.json();
+                  setNotice(
+                    r.ok
+                      ? `Deviz teoretic creat/actualizat: ${d.items} articole din plan (prețuri 0, le completezi în Situații).`
+                      : d.error || "Nu s-a putut crea devizul.",
+                  );
+                }}
+              >
+                Creează deviz din plan
+              </button>
+              <a
+                className="secondary"
+                href={`/api/topo/boq.pdf?projectId=${projectId}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                PDF
+              </a>
+            </div>
+          </div>
+          <div className="boqTable">
+            <div className="boqRow head">
+              <span>Din plan (DXF)</span>
+              <span>Cant.</span>
+              <span>Articol contract</span>
+              <span>Contract</span>
+              <span>Δ</span>
+            </div>
+            {boq.lines.map((line) => (
+              <div className="boqRow" key={line.description}>
+                <span>{line.description}</span>
+                <span>
+                  {line.qty} {line.unit}
+                </span>
+                <span className={line.item ? "" : "danger"}>
+                  {line.item
+                    ? `${line.item.code} · ${line.item.description}`
+                    : "fără articol în contract"}
+                </span>
+                <span>
+                  {line.item
+                    ? `${line.item.contract_qty ?? "—"} ${line.item.unit || ""}`
+                    : "—"}
+                </span>
+                <span
+                  className={
+                    line.deltaQty == null
+                      ? ""
+                      : Math.abs(line.deltaQty) > Math.max(1, line.qty * 0.05)
+                        ? "danger"
+                        : "safeText"
+                  }
+                >
+                  {line.deltaQty == null
+                    ? "—"
+                    : `${line.deltaQty > 0 ? "+" : ""}${line.deltaQty} ${line.unit}${line.deltaValue ? ` · ${line.deltaValue > 0 ? "+" : ""}${line.deltaValue.toFixed(0)} lei` : ""}`}
+                </span>
+              </div>
+            ))}
+            {boq.unmatchedContract?.map((item) => (
+              <div className="boqRow muted" key={`c-${item.id}`}>
+                <span>— (nu apare în plan)</span>
+                <span>—</span>
+                <span>
+                  {item.code} · {item.description}
+                </span>
+                <span>
+                  {item.contract_qty ?? "—"} {item.unit || ""}
+                </span>
+                <span className="danger">în contract, fără plan</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <div className="topoOps">
         <section className="panel opPanel">
           <h3>

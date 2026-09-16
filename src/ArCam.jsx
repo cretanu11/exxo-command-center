@@ -10,7 +10,12 @@ import {
 
 const FOV = 58;
 
-export default function ArCam({ assets = [], segments = [], onClose }) {
+export default function ArCam({
+  assets = [],
+  segments = [],
+  conflicts = [],
+  onClose,
+}) {
   const videoRef = useRef(null),
     canvasRef = useRef(null),
     streamRef = useRef(null),
@@ -126,6 +131,35 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
             ctx.stroke();
           }
         }
+        if (pos)
+          for (const c of conflicts) {
+            if (c.lat == null) continue;
+            const dist = haversine(pos, { lat: c.lat, lon: c.lon });
+            if (dist > 120) continue;
+            const delta = wrapDelta(
+              head,
+              bearing(pos, { lat: c.lat, lon: c.lon }),
+            );
+            if (Math.abs(delta) > FOV / 2 + 8) continue;
+            const x = w / 2 + (delta / (FOV / 2)) * (w / 2);
+            const y = h * 0.42 + Math.min(dist, 80) * 0.8 * devicePixelRatio;
+            const s = 11 * devicePixelRatio;
+            ctx.fillStyle = "#f06b61";
+            ctx.beginPath();
+            ctx.moveTo(x, y - s);
+            ctx.lineTo(x + s, y);
+            ctx.lineTo(x, y + s);
+            ctx.lineTo(x - s, y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#f3f5f6";
+            ctx.fillText(
+              `${String(c.utility_type).toUpperCase()} · ${dist.toFixed(0)} m`,
+              x,
+              y - s - 6 * devicePixelRatio,
+            );
+            ctx.fillStyle = "#f9bb36";
+          }
         ctx.strokeStyle = "rgba(243,245,246,0.35)";
         ctx.beginPath();
         ctx.moveTo(w / 2, h * 0.18);
@@ -153,7 +187,7 @@ export default function ArCam({ assets = [], segments = [], onClose }) {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       document.body.classList.remove("hud-open");
     };
-  }, [assets, segments]);
+  }, [assets, segments, conflicts]);
 
   function flipHeading() {
     const next = headingOffset === 180 ? 0 : 180;

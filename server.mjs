@@ -17,6 +17,8 @@ import {
   applyAssetOverrides,
   applyElevationRows,
   buildNetworkTopology,
+  matchEstimateItem,
+  planBillOfQuantities,
   typeForCode,
   computeMargins,
   duplicateCodes,
@@ -272,7 +274,8 @@ function refreshDxfPlan(projectId) {
     now,
     pipeNotes: extracted.pipeNotes,
   });
-  return { ...extracted, ...network };
+  const clashes = detectUtilityConflicts(db, proj4, projectId, now);
+  return { ...extracted, ...network, conflicts: clashes.conflicts };
 }
 function rebuildLatestTopology(projectId) {
   const refreshed = refreshDxfPlan(projectId);
@@ -1197,11 +1200,32 @@ app.post("/api/statements/draft", (req, res) => {
         "INSERT INTO statements(project_id,period,created_at) VALUES(?,?,?)",
       )
       .run(projectId, period, now());
-    const items = all(
-      `SELECT i.*,COALESCE(SUM(q.quantity),0) current_qty FROM estimate_items i JOIN estimates e ON e.id=i.estimate_id LEFT JOIN executed_quantities q ON q.estimate_item_id=i.id LEFT JOIN daily_logs l ON l.id=q.log_id WHERE e.project_id=? AND (l.work_date LIKE ? OR l.id IS NULL) GROUP BY i.id`,
+    // Cantitățile vin din jurnale și, pentru tronsoanele marcate executate pe
+    // hartă fără jurnal în perioada respectivă, din executed_segments.
+    const baseItems = all(
+      `SELECT i.* FROM estimate_items i JOIN estimates e ON e.id=i.estimate_id WHERE e.project_id=?`,
+      projectId,
+    );
+    const fromLogs = all(
+      `SELECT q.estimate_item_id item_id,q.segment_id,SUM(q.quantity) q FROM executed_quantities q JOIN daily_logs l ON l.id=q.log_id WHERE l.project_id=? AND l.work_date LIKE ? AND q.estimate_item_id IS NOT NULL GROUP BY q.estimate_item_id,q.segment_id`,
       projectId,
       period + "%",
     );
+    const fromSegments = all(
+      `SELECT estimate_item_id item_id,segment_id,quantity q FROM executed_segments WHERE project_id=? AND created_at LIKE ? AND estimate_item_id IS NOT NULL`,
+      projectId,
+      period + "%",
+    );
+    const items = baseItems.map((i) => {
+      const logged = fromLogs.filter((r) => r.item_id === i.id);
+      const loggedSegments = new Set(logged.map((r) => r.segment_id).filter(Boolean));
+      const current =
+        logged.reduce((s, r) => s + (r.q || 0), 0) +
+        fromSegments
+          .filter((r) => r.item_id === i.id && !loggedSegments.has(r.segment_id))
+          .reduce((s, r) => s + (r.q || 0), 0);
+      return { ...i, current_qty: current };
+    });
     let total = 0;
     for (const i of items) {
       if (!i.current_qty) continue;
@@ -1686,6 +1710,25 @@ app.post("/api/topo/executed", (req, res, next) => {
     if (!segment)
       return res.status(400).json({ error: "Selectează un tronson existent." });
     const created = now();
+    // Fără articol ales explicit, tronsonul se așază singur pe articolul de
+    // deviz potrivit după DN/material, ca să intre în situația de lucrări.
+    let estimateItemId = b.estimateItemId || null;
+    let unitPrice = 0;
+    if (!estimateItemId) {
+      const items = estimateItemsFor(segment.project_id, { includePlan: true });
+      const match = matchEstimateItem(items, {
+        kind: "pipe",
+        unit: "ml",
+        dn: segment.dn,
+        material: segment.material,
+        category: segment.category,
+        description: segment.category === "racord" ? "racord" : "",
+      });
+      if (match) {
+        estimateItemId = match.item.id;
+        unitPrice = match.item.unit_price || 0;
+      }
+    } else unitPrice = row("SELECT unit_price FROM estimate_items WHERE id=?", estimateItemId)?.unit_price || 0;
     db.prepare("UPDATE survey_segments SET status=? WHERE id=?").run(
       ["in_progress", "executed", "validated"].includes(b.status)
         ? b.status
@@ -1714,7 +1757,7 @@ app.post("/api/topo/executed", (req, res, next) => {
         segment.project_id,
         segment.id,
         b.logId || null,
-        b.estimateItemId || null,
+        estimateItemId,
         segment.from_asset_id,
         segment.to_asset_id,
         segment.from_code,
@@ -1722,7 +1765,7 @@ app.post("/api/topo/executed", (req, res, next) => {
         segment.length_m,
         b.quantity ?? segment.length_m,
         b.unit || "ml",
-        b.value || 0,
+        b.value || (b.quantity ?? segment.length_m) * unitPrice,
         typeof geojson === "string" ? geojson : JSON.stringify(geojson),
         "executed",
         created,
@@ -3362,6 +3405,105 @@ app.get("/api/topo/anomalies.csv", (req, res, next) => {
     res.set("Content-Type", "text/csv; charset=utf-8");
     res.set("Content-Disposition", `attachment; filename="exxo-${projectId}-neconcordante-dxf.csv"`);
     res.send("﻿" + csv);
+  } catch (error) {
+    next(error);
+  }
+});
+// Plan → deviz: ce cere planul vs ce e în contract, articol cu articol.
+function estimateItemsFor(projectId, { includePlan = false } = {}) {
+  return all(
+    `SELECT i.*,e.name estimate_name,e.source FROM estimate_items i JOIN estimates e ON e.id=i.estimate_id WHERE e.project_id=?${includePlan ? "" : " AND e.source!='plan'"} ORDER BY e.id DESC,i.id`,
+    projectId,
+  );
+}
+function planVsContract(projectId) {
+  const items = estimateItemsFor(projectId);
+  const lines = planBillOfQuantities(db, projectId).map((line) => {
+    const match = matchEstimateItem(items, line);
+    const item = match?.item || null;
+    const deltaQty = item ? Math.round((line.qty - (item.contract_qty || 0)) * 100) / 100 : null;
+    return {
+      ...line,
+      item: item
+        ? { id: item.id, code: item.code, description: item.description, unit: item.unit, contract_qty: item.contract_qty, unit_price: item.unit_price }
+        : null,
+      deltaQty,
+      deltaValue: item ? Math.round(deltaQty * (item.unit_price || 0) * 100) / 100 : null,
+    };
+  });
+  const matched = new Set(lines.filter((l) => l.item).map((l) => l.item.id));
+  const unmatchedContract = items.filter(
+    (i) => !matched.has(i.id) && /conduct|c[ăa]min|gur|racord|separator|tub|teav|țeav|canal/i.test(i.description || ""),
+  );
+  return {
+    lines,
+    unmatchedContract: unmatchedContract.map((i) => ({ id: i.id, code: i.code, description: i.description, unit: i.unit, contract_qty: i.contract_qty })),
+    contractItems: items.length,
+    planValue: lines.reduce((s, l) => s + (l.item ? l.qty * (l.item.unit_price || 0) : 0), 0),
+    contractValue: items.reduce((s, i) => s + (i.contract_qty || 0) * (i.unit_price || 0), 0),
+  };
+}
+app.get("/api/topo/boq", (req, res, next) => {
+  try {
+    res.json(planVsContract(req.query.projectId || "corbii"));
+  } catch (error) {
+    next(error);
+  }
+});
+app.get("/api/topo/boq.pdf", (req, res, next) => {
+  try {
+    const projectId = req.query.projectId || "corbii";
+    const report = planVsContract(projectId);
+    const lines = [
+      `Proiect: ${projectById(projectId).name} · generat ${new Date().toLocaleString("ro-RO")}`,
+      `Articole contract: ${report.contractItems} · valoare contract ${report.contractValue.toFixed(0)} lei · valoare plan (la prețurile contractului) ${report.planValue.toFixed(0)} lei`,
+      "",
+      "== DIN PLAN (DXF) ==",
+      ...report.lines.map(
+        (l) =>
+          `${l.description}: ${l.qty} ${l.unit}` +
+          (l.item
+            ? ` | contract ${l.item.code} ${l.item.contract_qty ?? "—"} ${l.item.unit} | Δ ${l.deltaQty > 0 ? "+" : ""}${l.deltaQty} ${l.unit}${l.deltaValue ? ` (${l.deltaValue > 0 ? "+" : ""}${l.deltaValue.toFixed(0)} lei)` : ""}`
+            : " | FĂRĂ ARTICOL ÎN CONTRACT"),
+      ),
+      "",
+      "== ÎN CONTRACT, FĂRĂ CORESPONDENT ÎN PLAN ==",
+      ...(report.unmatchedContract.length
+        ? report.unmatchedContract.map((i) => `${i.code} ${i.description}: ${i.contract_qty ?? "—"} ${i.unit}`)
+        : ["—"]),
+    ];
+    writeSimplePdf(res, `exxo-${projectId}-plan-vs-contract.pdf`, `Plan vs contract · ${projectById(projectId).name}`, lines);
+  } catch (error) {
+    next(error);
+  }
+});
+// Devizul teoretic devine un deviz real (prețuri 0) ca jurnalele și tronsoanele
+// executate să aibă pe ce articole să se așeze până vine devizul contractat.
+app.post("/api/estimates/from-plan", (req, res, next) => {
+  try {
+    const projectId = req.body.projectId || "corbii";
+    const lines = planBillOfQuantities(db, projectId);
+    if (!lines.length) return res.status(400).json({ error: "Nu există plan importat pentru proiect." });
+    let estimate = row("SELECT * FROM estimates WHERE project_id=? AND source='plan'", projectId);
+    if (!estimate) {
+      const created = db
+        .prepare("INSERT INTO estimates(project_id,name,source,imported_at) VALUES(?,?,?,?)")
+        .run(projectId, "Deviz teoretic din plan (DXF)", "plan", now());
+      estimate = { id: created.lastInsertRowid };
+    }
+    const existing = all("SELECT * FROM estimate_items WHERE estimate_id=?", estimate.id);
+    const insert = db.prepare(
+      "INSERT INTO estimate_items(estimate_id,code,description,unit,contract_qty,unit_price,previous_qty) VALUES(?,?,?,?,?,?,?)",
+    );
+    const update = db.prepare("UPDATE estimate_items SET contract_qty=?,description=?,unit=? WHERE id=?");
+    lines.forEach((line, index) => {
+      const code = `PL-${String(index + 1).padStart(2, "0")}`;
+      const prev = existing.find((i) => i.description === line.description) || existing.find((i) => i.code === code);
+      if (prev) update.run(line.qty, line.description, line.unit, prev.id);
+      else insert.run(estimate.id, code, line.description, line.unit, line.qty, 0, 0);
+    });
+    audit("estimate", estimate.id, "from_plan", `${lines.length} articole din DXF`);
+    res.status(201).json({ id: estimate.id, items: lines.length, ...state() });
   } catch (error) {
     next(error);
   }

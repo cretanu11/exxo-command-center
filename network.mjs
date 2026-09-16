@@ -1252,6 +1252,120 @@ function parseProfileDxf(buffer) {
   return rows;
 }
 
+// Devizul teoretic al planului: ce ar trebui să conțină contractul dacă
+// planul e corect. Se compară cu devizul contractat ca să iasă la iveală
+// cantitățile lipsă sau în plus înainte de execuție.
+function depthClass(asset) {
+  if (asset.cover_elevation == null || asset.invert_elevation == null)
+    return "adâncime nespecificată";
+  const depth = asset.cover_elevation - asset.invert_elevation;
+  if (depth < 1.5) return "H < 1,5 m";
+  if (depth <= 2.5) return "H 1,5–2,5 m";
+  return "H > 2,5 m";
+}
+
+export function planBillOfQuantities(db, projectId) {
+  const importId = db
+    .prepare("SELECT MAX(id) id FROM survey_imports WHERE project_id=?")
+    .get(projectId)?.id;
+  if (!importId) return [];
+  const assets = db
+    .prepare("SELECT * FROM survey_assets WHERE project_id=? AND import_id=?")
+    .all(projectId, importId);
+  const segments = db
+    .prepare("SELECT * FROM survey_segments WHERE project_id=? AND import_id=?")
+    .all(projectId, importId);
+  const lines = new Map();
+  const add = (key, line, qty) => {
+    const current = lines.get(key) || { ...line, qty: 0, count: 0 };
+    current.qty += qty;
+    current.count += 1;
+    lines.set(key, current);
+  };
+  for (const s of segments) {
+    if (s.category === "racord") {
+      add("racord", { kind: "racord", description: "Racord gură de scurgere", unit: "buc" }, 1);
+      add("racord-ml", { kind: "pipe", description: "Conductă racord GS", unit: "ml", dn: s.dn, material: s.material }, s.length_m || 0);
+      continue;
+    }
+    const material = s.material || "";
+    const dn = s.dn || null;
+    const label = [material, dn ? `DN${dn}` : ""].filter(Boolean).join(" ");
+    add(
+      `pipe|${material}|${dn}|${s.category}`,
+      {
+        kind: "pipe",
+        description: `Conductă ${label || "fără DN în plan"}${s.category === "pluviala" ? " (pluvială)" : s.category === "menajera" ? " (menajeră)" : ""}`,
+        unit: "ml",
+        dn,
+        material,
+        category: s.category,
+      },
+      s.length_m || 0,
+    );
+  }
+  for (const a of assets) {
+    const type = a.asset_type || "";
+    if (/gur[ăa] de scurgere/i.test(type))
+      add("gully", { kind: "gully", description: "Gură de scurgere cu grătar", unit: "buc" }, 1);
+    else if (/separator/i.test(type))
+      add("separator", { kind: "separator", description: "Separator de hidrocarburi", unit: "buc" }, 1);
+    else {
+      const cls = depthClass(a);
+      const kind = /pluvial/i.test(type) ? "pluvial" : /menajer/i.test(type) ? "menajer" : "cămin";
+      add(`manhole|${kind}|${cls}`, {
+        kind: "manhole",
+        subtype: kind,
+        description: `Cămin ${kind === "cămin" ? "" : kind + " "}${cls}`.replace(/\s+/g, " ").trim(),
+        unit: "buc",
+      }, 1);
+    }
+  }
+  return [...lines.values()].map((l) => ({ ...l, qty: Math.round(l.qty * 100) / 100 }));
+}
+
+// Potrivește o linie din plan (sau un tronson) cu articolul de deviz cel mai
+// probabil, după DN, material și tip de obiect. Scor 0 = nicio potrivire.
+export function matchEstimateItem(items, line) {
+  const hay = (item) => `${item.code} ${item.description}`.toLowerCase();
+  const wantUnit = String(line.unit || "").toLowerCase();
+  let best = null;
+  for (const item of items || []) {
+    const h = hay(item);
+    let score = 0;
+    const unit = String(item.unit || "").toLowerCase();
+    if (wantUnit && unit && unit.replace(".", "") === wantUnit.replace(".", "")) score += 2;
+    if (line.kind === "pipe") {
+      if (!/conduct|teav|țeav|tub|canal|cnl|colector|racord/.test(h)) continue;
+      if (line.dn && new RegExp(`(dn|d|ø|Ø)?\\s*${line.dn}\\b`).test(h)) score += 5;
+      else if (line.dn) score -= 3;
+      const material = String(line.material || "").toLowerCase();
+      if (material && h.includes(material.split("-")[0])) score += 3;
+      if (line.category === "pluviala" && /pluvial/.test(h)) score += 2;
+      if (line.category === "menajera" && /menajer/.test(h)) score += 2;
+      if (line.description && /racord/i.test(line.description) && /racord/.test(h)) score += 3;
+    } else if (line.kind === "manhole") {
+      if (!/c[ăa]min/.test(h)) continue;
+      score += 3;
+      if (line.subtype === "pluvial" && /pluvial/.test(h)) score += 2;
+      if (line.subtype === "menajer" && /menajer/.test(h)) score += 2;
+      const m = h.match(/h\s*(<|>|=)?\s*(\d+(?:[.,]\d+)?)/);
+      if (m && line.description.includes(m[2].replace(".", ","))) score += 2;
+    } else if (line.kind === "gully") {
+      if (!/gur|scurgere|geigher|gaiger|receptor/.test(h)) continue;
+      score += 5;
+    } else if (line.kind === "separator") {
+      if (!/separator/.test(h)) continue;
+      score += 5;
+    } else if (line.kind === "racord") {
+      if (!/racord/.test(h)) continue;
+      score += 5;
+    }
+    if (score > 0 && (!best || score > best.score)) best = { item, score };
+  }
+  return best;
+}
+
 export function suggestEstimateItem(items, segment) {
   const list = items || [];
   const category = segment?.category || "";
@@ -1543,19 +1657,53 @@ function distPointSeg(p, a, b) {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-function minLineDistance(a, b) {
-  let min = Infinity;
+function segmentsCross(a1, a2, b1, b2) {
+  const d = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = d(b1, b2, a1),
+    d2 = d(b1, b2, a2),
+    d3 = d(a1, a2, b1),
+    d4 = d(a1, a2, b2);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    const t = d1 / (d1 - d2);
+    return [a1[0] + t * (a2[0] - a1[0]), a1[1] + t * (a2[1] - a1[1])];
+  }
+  return null;
+}
+
+// Distanța minimă între două polilinii și punctul de pe prima în care se
+// ating (intersecție sau cea mai apropiată apropiere).
+function closestApproach(a, b) {
+  let min = Infinity,
+    at = null;
   for (let i = 1; i < a.length; i++)
     for (let j = 1; j < b.length; j++) {
-      min = Math.min(
-        min,
-        distPointSeg(a[i - 1], b[j - 1], b[j]),
-        distPointSeg(a[i], b[j - 1], b[j]),
-        distPointSeg(b[j - 1], a[i - 1], a[i]),
-        distPointSeg(b[j], a[i - 1], a[i]),
-      );
+      const cross = segmentsCross(a[i - 1], a[i], b[j - 1], b[j]);
+      if (cross) return { distance: 0, at: cross };
+      for (const [p, s1, s2, onA] of [
+        [a[i - 1], b[j - 1], b[j], true],
+        [a[i], b[j - 1], b[j], true],
+        [b[j - 1], a[i - 1], a[i], false],
+        [b[j], a[i - 1], a[i], false],
+      ]) {
+        const dist = distPointSeg(p, s1, s2);
+        if (dist < min) {
+          min = dist;
+          at = onA ? p : projectOnSeg(p, s1, s2);
+        }
+      }
     }
-  return min;
+  return { distance: min, at };
+}
+function projectOnSeg(p, a, b) {
+  const dx = b[0] - a[0],
+    dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  if (!len2) return a;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return [a[0] + t * dx, a[1] + t * dy];
+}
+function minLineDistance(a, b) {
+  return closestApproach(a, b).distance;
 }
 
 export function detectUtilityConflicts(db, proj4, projectId, now) {
@@ -1572,8 +1720,9 @@ export function detectUtilityConflicts(db, proj4, projectId, now) {
   const sewer = geoms.filter((g) =>
     /canal|menaj|pluvial/i.test(g.name || ""),
   );
+  // Apa e inclusă: în același șanț sau traversând, e ce se sparge cel mai des.
   const utils = geoms.filter((g) =>
-    /gaz|gas|electri|telecom|cablu|fiber|fibre/i.test(g.name || ""),
+    /gaz|gas|electri|telecom|cablu|fiber|fibre|apa|water|hidrant|aductiune/i.test(g.name || ""),
   );
   const found = [];
   for (const pipe of sewer) {
@@ -1582,56 +1731,65 @@ export function detectUtilityConflicts(db, proj4, projectId, now) {
     for (const other of utils) {
       const b = stereoLine(proj4, other.geojson.geometry?.coordinates || []);
       if (b.length < 2) continue;
-      const distance = minLineDistance(a, b);
-      if (distance < 1) {
+      const { distance, at } = closestApproach(a, b);
+      if (distance < 1 && at) {
         const type = /gaz|gas/i.test(other.name)
           ? "gaze"
           : /electri/i.test(other.name)
             ? "electric"
-            : "telecom";
+            : /apa|water|hidrant|aductiune/i.test(other.name)
+              ? "apă"
+              : "telecom";
         found.push({
           type,
           distance,
           layer: other.name,
-          mid: pipe.geojson.geometry.coordinates[0],
+          mid: proj4("EPSG:3844", "EPSG:4326", at),
+          x: at[0],
+          y: at[1],
         });
       }
     }
   }
+  // Același punct de traversare apare de pe mai multe polilinii: păstrăm unul.
   const unique = [];
   for (const item of found) {
-    if (unique.some((u) => u.type === item.type && Math.abs(u.distance - item.distance) < 0.05))
+    if (unique.some((u) => u.type === item.type && Math.hypot(u.x - item.x, u.y - item.y) < 2))
       continue;
     unique.push(item);
   }
+  // Lista de conflicte se reface din planul curent; issue-urile deschise rămân.
+  db.prepare("DELETE FROM utility_conflicts WHERE project_id=?").run(projectId);
   for (const item of unique) {
-    const title = `Interferență ${item.type} la ${(item.distance * 100).toFixed(0)} cm`;
-    const exists = db
+    const title = `Interferență ${item.type} la ${(item.distance * 100).toFixed(0)} cm (${item.x.toFixed(0)}, ${item.y.toFixed(0)})`;
+    let issue = db
       .prepare(
         "SELECT id FROM issues WHERE project_id=? AND title=? AND status!='Rezolvat'",
       )
       .get(projectId, title);
-    if (exists) continue;
-    const last = db
-      .prepare(
-        "SELECT code FROM issues WHERE code LIKE 'INC-%' ORDER BY id DESC LIMIT 1",
-      )
-      .get();
-    const n = last ? Number(String(last.code).replace(/\D/g, "")) + 1 : 40;
-    const issue = db
-      .prepare(
-        "INSERT INTO issues(project_id,code,title,priority,status,asset_code,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-      )
-      .run(
-        projectId,
-        `INC-${String(n).padStart(3, "0")}`,
-        title,
-        "Critic",
-        "Deschis",
-        "",
-        `Traseul de canalizare trece la ${item.distance.toFixed(2)} m de ${item.layer}. Prag: 1,00 m.`,
-        now(),
-      );
+    if (!issue) {
+      const last = db
+        .prepare(
+          "SELECT code FROM issues WHERE code LIKE 'INC-%' ORDER BY id DESC LIMIT 1",
+        )
+        .get();
+      const n = last ? Number(String(last.code).replace(/\D/g, "")) + 1 : 40;
+      const created = db
+        .prepare(
+          "INSERT INTO issues(project_id,code,title,priority,status,asset_code,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          projectId,
+          `INC-${String(n).padStart(3, "0")}`,
+          title,
+          "Critic",
+          "Deschis",
+          "",
+          `Traseul de canalizare ${item.distance === 0 ? "traversează" : `trece la ${item.distance.toFixed(2)} m de`} ${item.layer}. Prag: 1,00 m. Sondaj manual înainte de săpătură mecanizată.`,
+          now(),
+        );
+      issue = { id: created.lastInsertRowid };
+    }
     db.prepare(
       "INSERT INTO utility_conflicts(project_id,utility_type,distance_m,lon,lat,issue_id,created_at) VALUES(?,?,?,?,?,?,?)",
     ).run(
@@ -1640,7 +1798,7 @@ export function detectUtilityConflicts(db, proj4, projectId, now) {
       item.distance,
       item.mid?.[0] || null,
       item.mid?.[1] || null,
-      issue.lastInsertRowid,
+      issue.id,
       now(),
     );
   }

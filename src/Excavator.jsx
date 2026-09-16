@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as I from "lucide-react";
+import { speakRo } from "./speak.js";
 import {
   acceptFix,
   crossTrack,
@@ -9,9 +10,32 @@ import {
   nextAlong,
 } from "./geo.js";
 
-export default function Excavator({ assets = [], segments = [], onClose }) {
+// „Sună înainte să sapi”: bip + voce când cupa se apropie de o traversare
+// de apă/gaz/electric/telecom din plan.
+function beep(strength = 1) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.value = strength > 1 ? 1200 : 880;
+    gain.gain.value = 0.25;
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + (strength > 1 ? 0.5 : 0.18));
+    osc.onended = () => ctx.close();
+  } catch {}
+}
+
+export default function Excavator({
+  assets = [],
+  segments = [],
+  conflicts = [],
+  onClose,
+}) {
   const [fix, setFix] = useState(null),
     [error, setError] = useState("");
+  const warnedRef = useRef({});
   useEffect(() => {
     document.body.classList.add("hud-open");
     if (!navigator.geolocation) {
@@ -59,12 +83,44 @@ export default function Excavator({ assets = [], segments = [], onClose }) {
   const ok =
     offset != null && offset < Math.max(8, (fix?.acc || 10) * 1.2);
   const tone = !fix ? "wait" : ok ? "ok" : offset != null && offset < 25 ? "warn" : "bad";
+  const danger = fix
+    ? conflicts
+        .filter((c) => c.lat != null && c.lon != null)
+        .map((c) => ({ ...c, d: haversine(fix, { lat: c.lat, lon: c.lon }) }))
+        .filter((c) => c.d < 30)
+        .sort((a, b) => a.d - b.d)[0] || null
+    : null;
+  useEffect(() => {
+    if (!danger) return;
+    const key = `${danger.id}`;
+    const near = danger.d < 8 + (fix?.acc || 0);
+    const last = warnedRef.current[key] || 0;
+    if (near && Date.now() - last > 6000) {
+      warnedRef.current[key] = Date.now();
+      beep(2);
+      speakRo(`Atenție. ${danger.utility_type} la ${danger.d.toFixed(0)} metri. Sondaj manual.`);
+    } else if (!near && !last) {
+      warnedRef.current[key] = 1;
+      beep(1);
+    }
+  }, [danger?.id, danger && danger.d < 8 + (fix?.acc || 0)]);
   return (
     <div className={"excavator " + tone}>
       <button className="hudClose" onClick={onClose}>
         <I.X />
       </button>
       <p className="hudKicker">MOD EXCAVATOR</p>
+      {danger ? (
+        <div className={"hudAlert" + (danger.d < 8 + (fix?.acc || 0) ? " near" : "")}>
+          <I.TriangleAlert />
+          <span>
+            <b>
+              {String(danger.utility_type).toUpperCase()} la {danger.d.toFixed(0)} m
+            </b>
+            {danger.distance_m === 0 ? "traversare" : `la ${Number(danger.distance_m).toFixed(1)} m de ax`} · sondaj manual
+          </span>
+        </div>
+      ) : null}
       <h1>
         {here?.code || "—"}
         {to ? <span> → {to.code}</span> : null}

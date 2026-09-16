@@ -219,6 +219,7 @@ export default function Field({ live, reload, list, weather, go }) {
       <Excavator
         assets={assets}
         segments={topo.segments || []}
+        conflicts={topo.conflicts || []}
         onClose={() => setMode(null)}
       />
     );
@@ -227,6 +228,7 @@ export default function Field({ live, reload, list, weather, go }) {
       <ArCam
         assets={assets}
         segments={topo.segments || []}
+        conflicts={topo.conflicts || []}
         onClose={() => setMode(null)}
       />
     );

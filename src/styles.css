@@ -421,6 +421,42 @@ a.docRow {
   background: #101b23;
   color: var(--text);
 }
+.hudAlert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px auto 0;
+  max-width: 520px;
+  padding: 12px 16px;
+  border: 2px solid var(--amber);
+  border-radius: 12px;
+  background: #f9bb3618;
+  color: var(--amber);
+  font-size: 14px;
+}
+.hudAlert.near {
+  border-color: var(--red);
+  background: #f06b6130;
+  color: var(--red);
+  animation: hudPulse 0.8s infinite alternate;
+}
+.hudAlert svg {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.hudAlert b {
+  display: block;
+  font-size: 20px;
+}
+@keyframes hudPulse {
+  from {
+    box-shadow: 0 0 0 0 #f06b6180;
+  }
+  to {
+    box-shadow: 0 0 0 14px #f06b6100;
+  }
+}
 .hudKicker {
   letter-spacing: 0.22em;
   font-size: 11px;
