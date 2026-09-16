@@ -806,7 +806,10 @@ export default function Twin({
     return () => navigator.geolocation.clearWatch(id);
   }, [gpsOn, assets]);
 
-  const withInvert = assets.filter(
+  const manholes = assets.filter(
+    (a) => !/gur[ăa] de scurgere/i.test(a.asset_type || ""),
+  );
+  const withInvert = manholes.filter(
     (a) => a.cover_elevation != null && a.invert_elevation != null,
   ).length;
   return (
@@ -900,8 +903,8 @@ export default function Twin({
         ) : (
           <span>
             Scară reală {vz > 1 ? `· adâncimi ×${vz}` : ""} · {withInvert}/
-            {assets.length} cămine cu CT și CR
-            {withInvert < assets.length
+            {manholes.length} cămine cu CT și CR
+            {withInvert < manholes.length
               ? ` · restul la ${DEFAULT_DEPTH} m estimat`
               : ""}
           </span>

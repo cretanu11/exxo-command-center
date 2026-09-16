@@ -87,6 +87,7 @@
 }
 .mapPanel.twinMode {
   min-height: 0;
+  align-self: start;
 }
 .topoMap {
   position: absolute;

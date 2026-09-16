@@ -790,7 +790,7 @@ app.get("/p/:projectId/:code", (req, res) => {
     req.params.projectId,
     String(req.params.code || "").toUpperCase(),
   );
-  if (!asset) return res.status(404).send("Căminul nu există.");
+  if (!asset) return res.status(404).send("Obiectul nu există.");
   res.type("html").send(assetPage(publicAssetPayload(asset)));
 });
 app.get("/api/public/asset/:id", (req, res) => {
@@ -802,7 +802,7 @@ app.post("/api/sections", (req, res, next) => {
   try {
     const b = req.body || {};
     if (!b.assetCode && !b.assetId)
-      return res.status(400).json({ error: "Alege un cămin." });
+      return res.status(400).json({ error: "Alege un obiect (cămin, gură de scurgere)." });
     const asset = b.assetId
       ? row("SELECT * FROM survey_assets WHERE id=?", b.assetId)
       : row(
@@ -810,7 +810,7 @@ app.post("/api/sections", (req, res, next) => {
           b.projectId || "corbii",
           b.assetCode,
         );
-    if (!asset) return res.status(404).json({ error: "Căminul nu există." });
+    if (!asset) return res.status(404).json({ error: "Obiectul nu există." });
     const id = db
       .prepare(
         `INSERT INTO trench_sections(project_id,asset_id,asset_code,width_m,depth_m,span_m,points_json,created_at)
@@ -3259,6 +3259,112 @@ app.get("/api/topo/official.csv", (req, res) => {
     "Content-Disposition": `attachment; filename="exxo-${projectId}-stereo70.csv"`,
   });
   res.send("\uFEFF" + lines.join("\n"));
+});
+// Neconcordanțele din plan, în forma în care se trimit proiectantului:
+// pante din cote care contrazic planul, obiecte fără indicativ, cote lipsă.
+function planAnomalies(projectId) {
+  const importId = row(
+    "SELECT MAX(id) id FROM survey_imports WHERE project_id=?",
+    projectId,
+  )?.id;
+  const assets = importId
+    ? all("SELECT * FROM survey_assets WHERE project_id=? AND import_id=? ORDER BY code", projectId, importId)
+    : [];
+  const segments = importId
+    ? all("SELECT * FROM survey_segments WHERE project_id=? AND import_id=? ORDER BY from_code", projectId, importId)
+    : [];
+  const isGully = (a) => /gur[ăa] de scurgere/i.test(a.asset_type || "");
+  const slopes = segments
+    .filter((s) => /Pantă din cote/.test(s.warning || ""))
+    .map((s) => ({
+      kind: "Pantă",
+      code: `${s.from_code} → ${s.to_code}`,
+      detail: `L=${Number(s.length_m).toFixed(1)} m · CR ${s.invert_from ?? "—"} → ${s.invert_to ?? "—"} · din cote ${s.slope != null ? s.slope.toFixed(2) + "%" : "—"} · plan ${s.design_slope != null ? s.design_slope.toFixed(2) + "%" : "—"}`,
+      action: "Verifică CR în plan (probabil o cotă greșită sau lipită de alt cămin).",
+    }));
+  const unnamed = assets
+    .filter((a) => /nedetectat/.test(a.asset_type || "") || /^CĂMIN-DXF/.test(a.code))
+    .map((a) => ({
+      kind: "Indicativ lipsă",
+      code: a.code,
+      detail: `X=${Number(a.x).toFixed(2)} Y=${Number(a.y).toFixed(2)} · ${a.source || ""}`,
+      action: "Adaugă eticheta în plan sau redenumește din aplicație.",
+    }));
+  const approx = assets
+    .filter((a) => /aproximativ|verifică|apropiere/.test(a.source || ""))
+    .map((a) => ({
+      kind: "Poziție incertă",
+      code: a.code,
+      detail: a.source,
+      action: "Confirmă poziția blocului / cota în plan.",
+    }));
+  const noElev = assets
+    .filter((a) => !isGully(a) && (a.cover_elevation == null || a.invert_elevation == null))
+    .map((a) => ({
+      kind: "Cote lipsă",
+      code: a.code,
+      detail: `CT=${a.cover_elevation ?? "—"} CR=${a.invert_elevation ?? "—"} · ${a.asset_type}`,
+      action: "Completează CT/CR în plan sau importă profilul.",
+    }));
+  const dupes = duplicateCodes(assets).map((d) => ({
+    kind: "Indicativ duplicat",
+    code: d.code,
+    detail: `${d.count} poziții: ${d.positions.map((p) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`).join(" / ")}`,
+    action: "Renumerotează în plan.",
+  }));
+  const lengths = segments
+    .filter(
+      (s) =>
+        s.category !== "racord" &&
+        s.design_length != null &&
+        Math.abs(s.length_m - s.design_length) > Math.max(3, s.design_length * 0.15),
+    )
+    .map((s) => ({
+      kind: "Lungime",
+      code: `${s.from_code} → ${s.to_code}`,
+      detail: `din traseu ${Number(s.length_m).toFixed(1)} m · în plan L=${s.design_length} m`,
+      action: "Verifică adnotarea sau traseul conductei.",
+    }));
+  return { items: [...slopes, ...dupes, ...unnamed, ...noElev, ...approx, ...lengths], assets: assets.length, segments: segments.length };
+}
+app.get("/api/topo/anomalies.pdf", (req, res, next) => {
+  try {
+    const projectId = req.query.projectId || "corbii";
+    const report = planAnomalies(projectId);
+    const lines = [
+      `Proiect: ${projectById(projectId).name} · ${report.assets} obiecte · ${report.segments} tronsoane`,
+      `Generat: ${new Date().toLocaleString("ro-RO")} · ${report.items.length} neconcordanțe`,
+      "Nicio valoare nu e inventată: toate vin din DXF-ul importat.",
+      "",
+    ];
+    let lastKind = "";
+    for (const item of report.items) {
+      if (item.kind !== lastKind) {
+        lines.push("", `== ${item.kind.toUpperCase()} ==`);
+        lastKind = item.kind;
+      }
+      lines.push(`${item.code}: ${item.detail}`, `   → ${item.action}`);
+    }
+    if (!report.items.length) lines.push("Nicio neconcordanță detectată.");
+    writeSimplePdf(res, `exxo-${projectId}-neconcordante-dxf.pdf`, `Neconcordanțe plan DXF · ${projectById(projectId).name}`, lines);
+  } catch (error) {
+    next(error);
+  }
+});
+app.get("/api/topo/anomalies.csv", (req, res, next) => {
+  try {
+    const projectId = req.query.projectId || "corbii";
+    const report = planAnomalies(projectId);
+    const csv = [
+      "tip;obiect;detalii;actiune",
+      ...report.items.map((i) => [i.kind, i.code, i.detail, i.action].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")),
+    ].join("\r\n");
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="exxo-${projectId}-neconcordante-dxf.csv"`);
+    res.send("﻿" + csv);
+  } catch (error) {
+    next(error);
+  }
 });
 app.get("/api/topo/official.pdf", (req, res, next) => {
   try {

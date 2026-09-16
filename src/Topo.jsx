@@ -670,6 +670,37 @@ export default function Topo({
         : [false, false, false, false],
     );
   }, [selectedAsset, data.hiddenWorkChecks]);
+  // Din tronsoane: metri liniari pe material + DN (structura unui deviz) și
+  // bucăți pe tip de obiect. Racordurile GS se numără, nu se însumează pe DN.
+  const pipeQuantities = useMemo(() => {
+    const pipes = {};
+    let racorduri = 0;
+    for (const segment of segments) {
+      if (segment.category === "racord") {
+        racorduri++;
+        continue;
+      }
+      const label =
+        [segment.material, segment.dn ? `DN${segment.dn}` : null]
+          .filter(Boolean)
+          .join(" ") || "Conductă fără DN în plan";
+      pipes[label] = (pipes[label] || 0) + (segment.length_m || 0);
+    }
+    const counts = {};
+    for (const asset of assets) {
+      const type = /gur[ăa] de scurgere/i.test(asset.asset_type || "")
+        ? "Guri de scurgere"
+        : /separator/i.test(asset.asset_type || "")
+          ? "Separatoare"
+          : "Cămine";
+      counts[type] = (counts[type] || 0) + 1;
+    }
+    if (racorduri) counts["Racorduri GS"] = racorduri;
+    return {
+      pipes: Object.entries(pipes).sort((a, b) => b[1] - a[1]),
+      counts: Object.entries(counts),
+    };
+  }, [segments, assets]);
   const quantities = useMemo(() => {
     const totals = {};
     for (const geometry of data.geometries) {
@@ -1648,10 +1679,26 @@ export default function Topo({
                 <strong>{(quantities[key] || 0).toFixed(0)} m</strong>
               </div>
             ))}
-          <div className="opRow">
-            <span>Cămine / racorduri</span>
-            <strong>{assets.length} buc</strong>
-          </div>
+          {pipeQuantities.pipes.map(([label, meters]) => (
+            <div className="opRow" key={label}>
+              <span>{label}</span>
+              <strong>{meters.toFixed(0)} m</strong>
+            </div>
+          ))}
+          {pipeQuantities.counts.map(([label, count]) => (
+            <div className="opRow" key={label}>
+              <span>{label}</span>
+              <strong>{count} buc</strong>
+            </div>
+          ))}
+          <a
+            className="secondary"
+            href={`/api/topo/anomalies.pdf?projectId=${projectId}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <TriangleAlert /> Neconcordanțe DXF (PDF)
+          </a>
         </section>
         <section className="panel opPanel slopePanel">
           <h3>

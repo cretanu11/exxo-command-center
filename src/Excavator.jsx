@@ -37,9 +37,13 @@ export default function Excavator({ assets = [], segments = [], onClose }) {
       document.body.classList.remove("hud-open");
     };
   }, []);
-  const hit = fix ? nearestAsset(assets, fix) : null;
+  const manholes = assets.filter((a) => !/gur[ăa] de scurgere/i.test(a.asset_type || ""));
+  const hit = fix ? nearestAsset(manholes, fix) : null;
   const here = hit?.asset;
-  const nxt = nextAlong(here, assets, segments, fix);
+  // Ghidarea urmează linia principală; racordurile gurilor de scurgere (2–8 m)
+  // ar trimite excavatorul spre o gură de scurgere în loc de căminul următor.
+  const mainSegments = segments.filter((s) => s.category !== "racord");
+  const nxt = nextAlong(here, assets, mainSegments, fix);
   const to = nxt?.asset;
   const distNext =
     fix && to ? haversine(fix, { lat: to.lat, lon: to.lon }) : hit?.dist;
