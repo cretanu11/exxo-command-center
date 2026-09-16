@@ -160,7 +160,10 @@ function Profile({ segment, assets }) {
     H = 78,
     px = 34,
     py = 10;
-  const measured = [from?.measured_z, to?.measured_z];
+  const measured = [
+    from?.measured_invert ?? from?.measured_z,
+    to?.measured_invert ?? to?.measured_z,
+  ];
   const zs = [ctA, ctB, crA, crB, ...measured.filter((v) => v != null)];
   const zMin = Math.min(...zs),
     zMax = Math.max(...zs);

@@ -556,6 +556,10 @@ CREATE TABLE IF NOT EXISTS survey_profiles(
   add("survey_assets", "note", "TEXT");
   add("attachments", "step", "TEXT");
   add("attachments", "by_name", "TEXT");
+  for (const column of ["measured_cover", "measured_invert", "measured_lat", "measured_lon", "measured_acc"])
+    add("survey_assets", column, "REAL");
+  add("survey_assets", "measured_at", "TEXT");
+  add("survey_assets", "measured_by", "TEXT");
   add("survey_segments", "dn", "INTEGER");
   add("survey_segments", "material", "TEXT");
   add("survey_segments", "design_length", "REAL");

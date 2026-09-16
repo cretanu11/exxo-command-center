@@ -81,6 +81,8 @@ const FIELD_WRITE = [
   "/api/logs",
   "/api/attachments",
   "/api/topo/hidden-work",
+  "/api/topo/asbuilt",
+  "/api/topo/points",
   "/api/topo/executed",
   "/api/signatures",
   "/api/ocr",
@@ -2480,6 +2482,93 @@ app.post("/api/topo/points", (req, res, next) => {
     next(e);
   }
 });
+// As-built din teren: poziția GPS și cotele măsurate (capac / radier) pe un
+// cămin, cu abaterile față de proiect calculate pe loc. Peste toleranță →
+// problemă deschisă automat, nu surpriză la recepție.
+app.post("/api/topo/asbuilt", (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const asset = row("SELECT * FROM survey_assets WHERE id=?", b.assetId);
+    if (!asset) return res.status(404).json({ error: "Obiectul nu există." });
+    const cover = Number.isFinite(Number(b.cover)) && b.cover !== "" && b.cover != null ? Number(b.cover) : null;
+    const invert = Number.isFinite(Number(b.invert)) && b.invert !== "" && b.invert != null ? Number(b.invert) : null;
+    const lat = Number(b.lat),
+      lon = Number(b.lon);
+    const hasFix = Number.isFinite(lat) && Number.isFinite(lon);
+    if (cover == null && invert == null && !hasFix)
+      return res.status(400).json({ error: "Introdu cel puțin o cotă măsurată sau o poziție GPS." });
+    const rules = row("SELECT * FROM validation_rules WHERE project_id=?", asset.project_id) || {
+      tolerance_xy: 0.1,
+      tolerance_z: 0.05,
+    };
+    const deviations = {};
+    if (hasFix) {
+      const [x, y] = proj4("EPSG:4326", "EPSG:3844", [lon, lat]);
+      deviations.xy = Math.round(Math.hypot(x - asset.x, y - asset.y) * 100) / 100;
+      deviations.acc = Number(b.acc) || null;
+    }
+    if (cover != null && asset.cover_elevation != null)
+      deviations.cover = Math.round((cover - asset.cover_elevation) * 1000) / 1000;
+    if (invert != null && asset.invert_elevation != null)
+      deviations.invert = Math.round((invert - asset.invert_elevation) * 1000) / 1000;
+    db.prepare(
+      `UPDATE survey_assets SET measured_cover=COALESCE(?,measured_cover),measured_invert=COALESCE(?,measured_invert),measured_z=COALESCE(?,measured_z),measured_lat=COALESCE(?,measured_lat),measured_lon=COALESCE(?,measured_lon),measured_acc=COALESCE(?,measured_acc),measured_at=?,measured_by=? WHERE id=?`,
+    ).run(
+      cover,
+      invert,
+      invert,
+      hasFix ? lat : null,
+      hasFix ? lon : null,
+      hasFix ? Number(b.acc) || null : null,
+      now(),
+      req.user?.name || null,
+      asset.id,
+    );
+    if (hasFix) {
+      for (const [label, z] of [
+        ["capac", cover],
+        ["radier", invert],
+      ]) {
+        if (z == null) continue;
+        const p = normalizePoint(
+          {
+            lon,
+            lat,
+            z,
+            code: asset.code,
+            type: `As-built ${label}`,
+            notes: `${label} măsurat în teren${req.user?.name ? ` de ${req.user.name}` : ""} · GPS ±${Math.round(Number(b.acc) || 0)} m`,
+            design_z: label === "capac" ? asset.cover_elevation : asset.invert_elevation,
+          },
+          asset.project_id,
+          null,
+          "EPSG:4326",
+        );
+        savePoint(p);
+      }
+    }
+    const alarms = [];
+    if (deviations.invert != null && Math.abs(deviations.invert) > (rules.tolerance_z ?? 0.05))
+      alarms.push(`Radier măsurat ${invert.toFixed(2)} față de ${asset.invert_elevation.toFixed(2)} proiectat (Δ ${deviations.invert > 0 ? "+" : ""}${deviations.invert.toFixed(3)} m) la ${asset.code}`);
+    if (deviations.cover != null && Math.abs(deviations.cover) > (rules.tolerance_z ?? 0.05))
+      alarms.push(`Capac măsurat ${cover.toFixed(2)} față de ${asset.cover_elevation.toFixed(2)} proiectat (Δ ${deviations.cover > 0 ? "+" : ""}${deviations.cover.toFixed(3)} m) la ${asset.code}`);
+    if (deviations.xy != null && deviations.xy > Math.max(rules.tolerance_xy ?? 0.1, (Number(b.acc) || 0) * 1.5, 1))
+      alarms.push(`Poziție măsurată la ${deviations.xy.toFixed(2)} m de cea proiectată la ${asset.code} (GPS ±${Math.round(Number(b.acc) || 0)} m)`);
+    for (const reason of alarms) {
+      if (row("SELECT id FROM issues WHERE project_id=? AND title=? AND status!='Rezolvat'", asset.project_id, reason)) continue;
+      const last = row("SELECT code FROM issues WHERE code LIKE 'INC-%' ORDER BY id DESC LIMIT 1");
+      const n = last ? Number(String(last.code).replace(/\D/g, "")) + 1 : 50;
+      db.prepare(
+        "INSERT INTO issues(project_id,code,title,priority,status,asset_code,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+      ).run(asset.project_id, `INC-${String(n).padStart(3, "0")}`, reason, "Critic", "Deschis", asset.code, "Abatere as-built măsurată în teren, peste toleranța proiectului.", now());
+      notify(db, now, "Abatere as-built", reason, "Issues / Claims");
+    }
+    audit("survey_asset", asset.id, "asbuilt", JSON.stringify({ cover, invert, deviations }));
+    res.status(201).json({ deviations, alarms, tolerance: rules, ...topoState(asset.project_id) });
+  } catch (error) {
+    next(error);
+  }
+});
 app.post("/api/topo/points/:id/validate", (req, res) => {
   const p = row("SELECT * FROM survey_points WHERE id=?", req.params.id);
   if (!p) return res.sendStatus(404);
@@ -3417,10 +3506,10 @@ app.get("/api/topo/official.csv", (req, res) => {
     projectId,
   );
   const lines = [
-    "cod;tip;X;Y;Z_capac;Z_radier;Z_masurat;status;CRS",
+    "cod;tip;X;Y;Z_capac;Z_radier;Z_capac_masurat;Z_radier_masurat;masurat_la;status;CRS",
     ...assets.map(
       (a) =>
-        `${a.code};${a.asset_type};${Number(a.x).toFixed(3)};${Number(a.y).toFixed(3)};${a.cover_elevation ?? ""};${a.invert_elevation ?? ""};${a.measured_z ?? ""};${a.status};EPSG:3844`,
+        `${a.code};${a.asset_type};${Number(a.x).toFixed(3)};${Number(a.y).toFixed(3)};${a.cover_elevation ?? ""};${a.invert_elevation ?? ""};${a.measured_cover ?? ""};${a.measured_invert ?? a.measured_z ?? ""};${a.measured_at ?? ""};${a.status};EPSG:3844`,
     ),
   ];
   res.set({

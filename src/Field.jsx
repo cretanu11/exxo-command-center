@@ -30,6 +30,59 @@ export default function Field({ live, reload, list, weather, go }) {
   const [signRole, setSignRole] = useState("Șef echipă");
   const [signName, setSignName] = useState("");
   const [draft, setDraft] = useState(null);
+  const [asbuilt, setAsbuilt] = useState({ cover: "", invert: "", busy: false, result: null });
+  // Așteaptă un fix bun (≤ 5 m sau 15 s) înainte să-l trimită ca as-built.
+  function bestFix(ms = 15000, good = 5) {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve(null);
+      let best = null;
+      const done = () => {
+        navigator.geolocation.clearWatch(id);
+        resolve(best);
+      };
+      const id = navigator.geolocation.watchPosition(
+        (p) => {
+          const fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() };
+          if (!best || fix.acc < best.acc) best = fix;
+          if (best.acc <= good) done();
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: ms },
+      );
+      setTimeout(done, ms);
+    });
+  }
+  async function saveAsbuilt() {
+    if (!asset) return;
+    setAsbuilt((s) => ({ ...s, busy: true, result: null }));
+    const fix = await bestFix();
+    const r = await fetch("/api/topo/asbuilt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId,
+        assetId: asset.id,
+        cover: asbuilt.cover === "" ? null : Number(asbuilt.cover),
+        invert: asbuilt.invert === "" ? null : Number(asbuilt.invert),
+        lat: fix?.lat,
+        lon: fix?.lon,
+        acc: fix?.acc,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok) return setAsbuilt((s) => ({ ...s, busy: false, result: { text: d.error || "Nu s-a salvat.", alarms: [1] } }));
+    if (d.assets) setTopo(d);
+    const dv = d.deviations || {};
+    const parts = [
+      dv.xy != null ? `poziție Δ ${dv.xy.toFixed(2)} m (GPS ±${Math.round(dv.acc || 0)} m)` : "fără GPS",
+      dv.cover != null ? `CT Δ ${dv.cover > 0 ? "+" : ""}${dv.cover.toFixed(3)} m` : null,
+      dv.invert != null ? `CR Δ ${dv.invert > 0 ? "+" : ""}${dv.invert.toFixed(3)} m` : null,
+    ].filter(Boolean);
+    const text = `${parts.join(" · ")}${d.alarms?.length ? ` — peste toleranță (${d.tolerance?.tolerance_z ?? 0.05} m): problemă deschisă.` : " — în toleranță."}`;
+    setAsbuilt({ cover: "", invert: "", busy: false, result: { text, alarms: d.alarms } });
+    speakRo(d.alarms?.length ? `Atenție, abatere as-built la ${asset.code}.` : `As-built ${asset.code} salvat, în toleranță.`);
+    reload?.();
+  }
   function proposeJournal(parsed) {
     const j = parsed?.journal;
     if (!j) return;
@@ -597,11 +650,54 @@ export default function Field({ live, reload, list, weather, go }) {
       <div className="fieldMeta">
         <span>
           Capac: {asset.cover_elevation ?? "nespecificat"}
+          {asset.measured_cover != null ? ` · măsurat ${asset.measured_cover.toFixed(2)}` : ""}
         </span>
         <span>
           Radier: {asset.invert_elevation ?? "nespecificat"}
+          {asset.measured_invert != null ? ` · măsurat ${asset.measured_invert.toFixed(2)}` : ""}
         </span>
         <span>Pantă: {asset.slope != null ? `${asset.slope.toFixed(2)}%` : "nedeterminată"}</span>
+      </div>
+      <div className="asbuilt">
+        <strong>
+          <I.Ruler /> As-built {asset.code}
+          {asset.measured_at ? (
+            <small>
+              măsurat {new Date(asset.measured_at).toLocaleDateString("ro-RO")}
+              {asset.measured_by ? ` · ${asset.measured_by}` : ""}
+            </small>
+          ) : (
+            <small>GPS + cotele citite cu nivela/laserul</small>
+          )}
+        </strong>
+        <div>
+          <label>
+            CT măsurat
+            <input
+              type="number"
+              step="0.01"
+              inputMode="decimal"
+              value={asbuilt.cover}
+              onChange={(e) => setAsbuilt({ ...asbuilt, cover: e.target.value })}
+              placeholder={asset.cover_elevation != null ? String(asset.cover_elevation) : "139.50"}
+            />
+          </label>
+          <label>
+            CR măsurat
+            <input
+              type="number"
+              step="0.01"
+              inputMode="decimal"
+              value={asbuilt.invert}
+              onChange={(e) => setAsbuilt({ ...asbuilt, invert: e.target.value })}
+              placeholder={asset.invert_elevation != null ? String(asset.invert_elevation) : "137.80"}
+            />
+          </label>
+        </div>
+        <button className="primary" disabled={asbuilt.busy} onClick={saveAsbuilt}>
+          <I.LocateFixed /> {asbuilt.busy ? "Aștept GPS…" : "Măsoară și salvează"}
+        </button>
+        {asbuilt.result ? <p className={asbuilt.result.alarms?.length ? "danger" : "ok"}>{asbuilt.result.text}</p> : null}
       </div>
       <div className="fieldSteps">
         <span className={values.excavation ? "on" : ""}>1 Săpătură</span>

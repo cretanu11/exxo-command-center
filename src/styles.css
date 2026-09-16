@@ -716,6 +716,62 @@ body.hud-open .brainFab {
   font-weight: 400;
   color: var(--muted);
 }
+.asbuilt {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0e1820;
+  display: grid;
+  gap: 10px;
+}
+.asbuilt strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 15px;
+}
+.asbuilt strong svg {
+  width: 18px;
+  color: var(--amber);
+}
+.asbuilt strong small {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+}
+.asbuilt > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.asbuilt label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.asbuilt input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 18px;
+}
+.asbuilt p {
+  margin: 0;
+  font-size: 13px;
+}
+.asbuilt p.ok {
+  color: var(--green);
+}
+.asbuilt p.danger {
+  color: var(--red);
+}
 .voiceDraft {
   margin: 12px 0;
   padding: 14px;
