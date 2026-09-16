@@ -705,6 +705,33 @@ body.hud-open .brainFab {
   font-size: 18px;
   text-align: left;
 }
+.fieldChecks button span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.fieldChecks button span small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.signMeta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.signMeta select,
+.signMeta input {
+  min-width: 0;
+  padding: 10px;
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+}
 .fieldChecks button.on {
   border-color: var(--green);
   color: var(--green);

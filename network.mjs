@@ -554,6 +554,8 @@ CREATE TABLE IF NOT EXISTS survey_profiles(
   add("daily_logs", "from_code", "TEXT");
   add("daily_logs", "to_code", "TEXT");
   add("survey_assets", "note", "TEXT");
+  add("attachments", "step", "TEXT");
+  add("attachments", "by_name", "TEXT");
   add("survey_segments", "dn", "INTEGER");
   add("survey_segments", "material", "TEXT");
   add("survey_segments", "design_length", "REAL");

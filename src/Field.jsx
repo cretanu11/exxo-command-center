@@ -25,6 +25,10 @@ export default function Field({ live, reload, list, weather, go }) {
     [mode, setMode] = useState(null);
   const recRef = useRef(null);
   const pendingScanRef = useRef(null);
+  const pendingStepRef = useRef(null);
+  const stepFileRef = useRef(null);
+  const [signRole, setSignRole] = useState("Șef echipă");
+  const [signName, setSignName] = useState("");
   useEffect(() => {
     fetch(`/api/topo?projectId=${projectId}`)
       .then((r) => r.json())
@@ -75,9 +79,13 @@ export default function Field({ live, reload, list, weather, go }) {
     photos: !!hidden.photos,
   };
   const ready = checks.every(([key]) => values[key]);
-  async function toggle(key) {
-    if (!asset) return;
-    const next = { ...values, [key]: !values[key] };
+  const proofFor = (key) =>
+    (topo.attachments || [])
+      .filter(
+        (a) => a.asset_code === asset?.code && a.kind === "photo" && a.step === key,
+      )
+      .at(-1);
+  async function saveChecks(next) {
     const body = {
       projectId,
       assetCode: asset.code,
@@ -92,13 +100,65 @@ export default function Field({ live, reload, list, weather, go }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!r.ok) throw Error();
-      setTopo(await r.json());
+      const d = await r.json();
+      if (!r.ok) {
+        setNotice(d.error || "Nu s-a putut salva.");
+        return;
+      }
+      setTopo(d);
       reload?.();
     } catch {
       queueFieldPush({ type: "hidden", body });
       setNotice("Salvat offline. Se trimite când revine semnalul.");
     }
+  }
+  // Un pas se bifează doar cu fotografia lui: deschidem camera, urcăm poza
+  // cu GPS și autor, abia apoi punem bifa. Debifarea e liberă.
+  function toggle(key) {
+    if (!asset) return;
+    if (!values[key] && key !== "photos" && !proofFor(key)) {
+      pendingStepRef.current = key;
+      stepFileRef.current?.click();
+      return;
+    }
+    saveChecks({ ...values, [key]: !values[key] });
+  }
+  async function stepPhoto(e) {
+    const files = [...(e.target.files || [])];
+    const key = pendingStepRef.current;
+    e.target.value = "";
+    if (!files.length || !asset || !key) return;
+    setNotice("Se salvează dovada…");
+    const pos = await new Promise((resolve) =>
+      navigator.geolocation?.getCurrentPosition(
+        (p) => resolve(p.coords),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+      ),
+    );
+    const body = new FormData();
+    body.append("projectId", projectId);
+    body.append("entityType", "asset");
+    body.append("entityId", String(asset.id));
+    body.append("assetCode", asset.code);
+    body.append("kind", "photo");
+    body.append("step", key);
+    body.append(
+      "caption",
+      `${asset.code} · ${checks.find(([k]) => k === key)?.[1] || key}`,
+    );
+    if (pos) {
+      body.append("lat", String(pos.latitude));
+      body.append("lon", String(pos.longitude));
+    }
+    const r = await fetch("/api/attachments", { method: "POST", body });
+    if (!r.ok) return setNotice("Poza nu s-a putut salva. Încearcă din nou.");
+    const d = await r.json();
+    if (d.assets) setTopo(d);
+    await saveChecks({ ...values, [key]: true });
+    setNotice(
+      `Dovadă salvată${pos ? ` (GPS ±${Math.round(pos.accuracy)} m)` : " (fără GPS)"}. Pasul e bifat.`,
+    );
   }
   async function photo(e) {
     const files = [...(e.target.files || [])];
@@ -339,16 +399,36 @@ export default function Field({ live, reload, list, weather, go }) {
         ))}
       </select>
       <div className="fieldChecks">
-        {checks.map(([key, label]) => (
-          <button
-            key={key}
-            className={values[key] ? "on" : ""}
-            onClick={() => toggle(key)}
-          >
-            {values[key] ? <I.CheckCircle2 /> : <I.Circle />}
-            {label}
-          </button>
-        ))}
+        {checks.map(([key, label]) => {
+          const proof = proofFor(key);
+          return (
+            <button
+              key={key}
+              className={values[key] ? "on" : ""}
+              onClick={() => toggle(key)}
+            >
+              {values[key] ? <I.CheckCircle2 /> : <I.Circle />}
+              <span>
+                {label}
+                <small>
+                  {proof
+                    ? `dovadă ${new Date(proof.created_at).toLocaleString("ro-RO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${proof.lat != null ? " · GPS" : ""}`
+                    : key === "photos"
+                      ? "orice poză de pe cămin"
+                      : "necesită poză la bifare"}
+                </small>
+              </span>
+            </button>
+          );
+        })}
+        <input
+          ref={stepFileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          onChange={stepPhoto}
+        />
       </div>
       <div className="fieldActions">
         <label>
@@ -438,6 +518,19 @@ export default function Field({ live, reload, list, weather, go }) {
         Salvează citirea țevii
       </button>
       <p>Semnătură PV</p>
+      <div className="signMeta">
+        <select value={signRole} onChange={(e) => setSignRole(e.target.value)}>
+          <option>Șef echipă</option>
+          <option>Diriginte de șantier</option>
+          <option>Beneficiar</option>
+          <option>Proiectant</option>
+        </select>
+        <input
+          value={signName}
+          onChange={(e) => setSignName(e.target.value)}
+          placeholder="Nume și prenume"
+        />
+      </div>
       <canvas
         className="signPad"
         width="560"
@@ -468,11 +561,13 @@ export default function Field({ live, reload, list, weather, go }) {
             body: JSON.stringify({
               projectId,
               assetCode: asset.code,
-              name: "Șef echipă",
+              role: signRole,
+              name: signName || signRole,
               image: canvas.toDataURL("image/png"),
             }),
           });
-          setNotice("Semnătură salvată pe " + asset.code);
+          canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          setNotice(`Semnătură ${signRole}${signName ? ` (${signName})` : ""} salvată pe ${asset.code}.`);
         }}
       >
         Salvează semnătura

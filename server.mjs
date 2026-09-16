@@ -473,6 +473,13 @@ const OFFICE_ONLY = [
 ];
 app.use((req, res, next) => {
   if (req.path.startsWith("/api/auth")) return next();
+  // Fișele publice (QR pe capac, link pentru diriginte) și pozele lor se
+  // deschid fără cont; semnăturile din /files/signs rămân după autentificare.
+  if (
+    req.method === "GET" &&
+    (req.path.startsWith("/p/") || req.path.startsWith("/files/evidence"))
+  )
+    return next();
   if (!req.user) {
     if (req.method === "GET" && !req.path.startsWith("/api/"))
       return res.redirect(302, "/api/auth/login");
@@ -785,7 +792,15 @@ function publicAssetPayload(asset) {
     asset.code,
     asset.code,
   );
-  return { project: projectById(asset.project_id), asset, photos, segment };
+  const chain = evidenceChain(asset.project_id, asset.code);
+  return {
+    project: projectById(asset.project_id),
+    asset,
+    photos,
+    segment,
+    steps: chain.steps,
+    signatures: chain.signatures.map((s) => ({ role: s.role, name: s.name, at: s.created_at })),
+  };
 }
 app.get("/p/:projectId/:code", (req, res) => {
   const asset = row(
@@ -1798,9 +1813,80 @@ app.post("/api/topo/segments/:id/status", (req, res, next) => {
     next(error);
   }
 });
+// Lanțul de dovezi pentru lucrări ascunse: fiecare pas bifat trebuie să aibă
+// o fotografie proprie (cu GPS și autor). Ce nu e dovedit înainte de
+// astupare nu există la recepție.
+const HIDDEN_STEPS = {
+  excavation: { column: "excavation", label: "Săpătură și strat suport" },
+  pipeLaid: { column: "pipe_laid", label: "Pozare conductă" },
+  backfill: { column: "backfill", label: "Compactare învelire" },
+  final: { column: "photos", label: "Fotografie finală" },
+};
+function evidenceChain(projectId, assetCode) {
+  const photos = all(
+    "SELECT * FROM attachments WHERE project_id=? AND asset_code=? AND kind='photo' ORDER BY id",
+    projectId,
+    assetCode,
+  );
+  const signatures = all(
+    "SELECT * FROM signatures WHERE project_id=? AND asset_code=? ORDER BY id",
+    projectId,
+    assetCode,
+  );
+  const checks = row(
+    "SELECT * FROM hidden_work_checks WHERE project_id=? AND asset_code=?",
+    projectId,
+    assetCode,
+  );
+  const steps = Object.entries(HIDDEN_STEPS).map(([key, meta]) => {
+    const proof = photos.filter((p) => p.step === key);
+    return {
+      key,
+      label: meta.label,
+      checked: !!checks?.[meta.column],
+      proof: proof.map((p) => ({
+        id: p.id,
+        file: path.basename(p.file_path || ""),
+        url: publicFile(p.file_path),
+        at: p.created_at,
+        by: p.by_name || "",
+        lat: p.lat,
+        lon: p.lon,
+      })),
+    };
+  });
+  return { steps, photos, signatures, checks };
+}
+app.get("/api/topo/assets/:id/evidence", (req, res, next) => {
+  try {
+    const asset = row("SELECT * FROM survey_assets WHERE id=?", req.params.id);
+    if (!asset) return res.sendStatus(404);
+    res.json(evidenceChain(asset.project_id, asset.code));
+  } catch (error) {
+    next(error);
+  }
+});
 app.post("/api/topo/hidden-work", (req, res, next) => {
   try {
     const b = req.body;
+    const previous = row(
+      "SELECT * FROM hidden_work_checks WHERE project_id=? AND asset_code=?",
+      b.projectId,
+      b.assetCode,
+    );
+    const chain = evidenceChain(b.projectId, b.assetCode);
+    const office = req.user?.role === "office" && b.force;
+    for (const [key, meta] of Object.entries(HIDDEN_STEPS)) {
+      if (key === "final") continue;
+      const wanted = !!b[key];
+      const had = !!previous?.[meta.column];
+      const proof = chain.steps.find((s) => s.key === key)?.proof || [];
+      if (wanted && !had && !proof.length && !office)
+        return res.status(400).json({
+          error: `„${meta.label}” se bifează doar cu fotografie de pe teren. Fă poza pasului, apoi bifa.`,
+          missingStep: key,
+        });
+    }
     db.prepare(
       `INSERT INTO hidden_work_checks(project_id,asset_code,excavation,pipe_laid,backfill,photos,updated_at)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(project_id,asset_code) DO UPDATE SET excavation=excluded.excavation,pipe_laid=excluded.pipe_laid,backfill=excluded.backfill,photos=excluded.photos,updated_at=excluded.updated_at`,
@@ -2585,8 +2671,8 @@ app.post("/api/attachments", upload.array("files", 24), (req, res, next) => {
         "";
       const id = db
         .prepare(
-          `INSERT INTO attachments(project_id,entity_type,entity_id,asset_code,kind,file_path,mime,caption,lon,lat,created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO attachments(project_id,entity_type,entity_id,asset_code,kind,file_path,mime,caption,lon,lat,created_at,step,by_name)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           b.projectId,
@@ -2600,6 +2686,8 @@ app.post("/api/attachments", upload.array("files", 24), (req, res, next) => {
           Number(b.lon) || null,
           Number(b.lat) || null,
           now(),
+          HIDDEN_STEPS[b.step] ? b.step : null,
+          req.user?.name || null,
         ).lastInsertRowid;
       saved.push({ id, url: publicFile(dest), assetCode });
       if (assetCode) {
@@ -2955,11 +3043,18 @@ app.get("/api/topo/assets/:id/pv.pdf", (req, res, next) => {
       asset.project_id,
       asset.code,
     );
-    const photos = all(
-      "SELECT * FROM attachments WHERE project_id=? AND asset_code=? ORDER BY id DESC",
-      asset.project_id,
-      asset.code,
-    );
+    const chain = evidenceChain(asset.project_id, asset.code);
+    const when = (iso) => (iso ? new Date(iso).toLocaleString("ro-RO") : "—");
+    const stepLines = chain.steps.flatMap((s) => [
+      `${s.label}: ${s.checked ? "DA" : "NU"}${s.proof.length ? "" : s.checked ? " · FĂRĂ DOVADĂ FOTO" : ""}`,
+      ...s.proof.map(
+        (p) =>
+          `   dovadă: ${p.file} · ${when(p.at)}${p.by ? ` · ${p.by}` : ""}${p.lat != null ? ` · GPS ${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}` : " · fără GPS"}`,
+      ),
+    ]);
+    const signatureLines = chain.signatures.length
+      ? chain.signatures.map((s) => `${s.role || "Semnatar"}: ${s.name || "—"} · ${when(s.created_at)}`)
+      : ["Fără semnături."];
     writeSimplePdf(
       res,
       `PV-${asset.code}.pdf`,
@@ -2970,16 +3065,17 @@ app.get("/api/topo/assets/:id/pv.pdf", (req, res, next) => {
         `X: ${Number(asset.x).toFixed(3)}  Y: ${Number(asset.y).toFixed(3)}`,
         `Cotă capac: ${asset.cover_elevation ?? "Nespecificată"}`,
         `Cotă radier: ${asset.invert_elevation ?? "Nespecificată"}`,
-        `Status: ${asset.status}`,
+        `Status: ${asset.status} · generat ${when(now())}`,
         "",
-        `Săpătură: ${checks?.excavation ? "DA" : "NU"}`,
-        `Pozare: ${checks?.pipe_laid ? "DA" : "NU"}`,
-        `Compactare: ${checks?.backfill ? "DA" : "NU"}`,
-        `Foto GPS: ${checks?.photos || photos.length ? "DA" : "NU"} · ${photos.length} atașamente`,
+        "== LANȚ DE DOVEZI ==",
+        ...stepLines,
+        `Alte fotografii: ${chain.photos.filter((p) => !p.step).length}`,
         "",
-        photos.length
-          ? "Atașamente: " + photos.map((p) => p.caption).join("; ")
-          : "Fără fotografii persistate.",
+        "== SEMNĂTURI ==",
+        ...signatureLines,
+        "",
+        "Fiecare dovadă are dată, autor și coordonate GPS din momentul fotografierii. Fișa publică: " +
+          `${PUBLIC_URL}/p/${asset.project_id}/${encodeURIComponent(asset.code)}`,
       ],
     );
   } catch (error) {
@@ -3648,14 +3744,18 @@ app.post("/api/reception/:assetId/close", (req, res, next) => {
       asset.project_id,
       asset.code,
     );
+    const chain = evidenceChain(asset.project_id, asset.code);
+    const missing = chain.steps.filter(
+      (s) => s.key !== "final" && (!s.checked || !s.proof.length),
+    );
     const ready =
-      checks?.excavation &&
-      checks?.pipe_laid &&
-      checks?.backfill &&
-      (checks?.photos || photos.length);
+      !missing.length && (checks?.photos || photos.length);
     if (!ready)
       return res.status(400).json({
-        error: "Recepția e blocată: bife + cel puțin o fotografie.",
+        error: missing.length
+          ? `Recepția e blocată: lipsește dovada foto pentru ${missing.map((s) => s.label.toLowerCase()).join(", ")}.`
+          : "Recepția e blocată: bife + cel puțin o fotografie.",
+        missing: missing.map((s) => s.key),
       });
     const id = db
       .prepare(
@@ -3707,14 +3807,30 @@ app.get("/api/reception/:assetId.zip", async (req, res, next) => {
       "Content-Disposition": `attachment; filename="receptie-${asset.code}.zip"`,
     });
     zip.pipe(res);
+    const chain = evidenceChain(asset.project_id, asset.code);
+    const stepText = chain.steps
+      .map(
+        (s) =>
+          `${s.label}: ${s.checked ? "DA" : "NU"}\n` +
+          s.proof
+            .map((p) => `  ${p.file} · ${p.at} · ${p.by || "—"} · ${p.lat != null ? `${p.lat}, ${p.lon}` : "fără GPS"}`)
+            .join("\n"),
+      )
+      .join("\n");
     zip.append(
-      `EXXO · Recepție ${asset.code}\nX ${asset.x} Y ${asset.y}\nCT ${asset.cover_elevation ?? "nespecificat"}\nCR ${asset.invert_elevation ?? "nespecificat"}\nSăpătură ${checks?.excavation ? "DA" : "NU"}\nPozare ${checks?.pipe_laid ? "DA" : "NU"}\nCompactare ${checks?.backfill ? "DA" : "NU"}\nFoto ${photos.length}\n`,
+      `EXXO · Recepție ${asset.code}\nX ${asset.x} Y ${asset.y}\nCT ${asset.cover_elevation ?? "nespecificat"}\nCR ${asset.invert_elevation ?? "nespecificat"}\n\nLANȚ DE DOVEZI\n${stepText}\n\nSemnături: ${chain.signatures.map((s) => `${s.role} ${s.name} ${s.created_at}`).join("; ") || "—"}\nFoto total ${photos.length}\n`,
       { name: "00-index.txt" },
     );
+    const order = { excavation: "01-sapatura", pipeLaid: "02-pozare", backfill: "03-compactare", final: "04-final" };
     for (const photo of photos)
       if (photo.file_path && fs.existsSync(photo.file_path))
         zip.file(photo.file_path, {
-          name: `dovezi/${path.basename(photo.file_path)}`,
+          name: `dovezi/${order[photo.step] || "99-alte"}-${path.basename(photo.file_path)}`,
+        });
+    for (const s of chain.signatures)
+      if (s.image_path && fs.existsSync(s.image_path))
+        zip.file(s.image_path, {
+          name: `semnaturi/${(s.role || "semnatar").replace(/\W+/g, "_")}-${path.basename(s.image_path)}`,
         });
     await zip.finalize();
   } catch (error) {

@@ -11,7 +11,29 @@ function photoSrc(filePath) {
   return i >= 0 ? "/files/" + filePath.slice(i + "uploads/".length) : "";
 }
 
-export function assetPage({ project, asset, photos, segment }) {
+export function assetPage({ project, asset, photos, segment, steps = [], signatures = [] }) {
+  const when = (iso) => (iso ? new Date(iso).toLocaleString("ro-RO") : "—");
+  const chain = steps
+    .map(
+      (s) => `<li class="${s.checked ? (s.proof.length ? "ok" : "warn") : ""}">
+  <b>${s.checked ? (s.proof.length ? "✓" : "!") : "○"}</b>
+  <div><strong>${esc(s.label)}</strong>
+  ${
+    s.proof.length
+      ? s.proof
+          .map(
+            (p) =>
+              `<small>${esc(when(p.at))}${p.by ? " · " + esc(p.by) : ""}${p.lat != null ? ` · GPS ${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}` : ""}</small>` +
+              (p.url ? `<a href="${esc(p.url)}"><img src="${esc(p.url)}" alt="${esc(s.label)}" loading="lazy"/></a>` : ""),
+          )
+          .join("")
+      : `<small>${s.checked ? "bifat fără fotografie" : "neînceput"}</small>`
+  }</div></li>`,
+    )
+    .join("");
+  const signs = signatures.length
+    ? signatures.map((s) => `<li><strong>${esc(s.role || "Semnatar")}</strong> ${esc(s.name || "")} <small>${esc(when(s.at))}</small></li>`).join("")
+    : "<li><small>Fără semnături încă.</small></li>";
   const imgs = photos
     .map((p) => photoSrc(p.file_path))
     .filter(Boolean)
@@ -48,6 +70,16 @@ export function assetPage({ project, asset, photos, segment }) {
   .meta b{font-size:22px}
   .photos{display:grid;gap:8px;padding:0 22px 28px}
   .photos img{width:100%;max-height:52vh;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+  h2{margin:0;padding:10px 22px;font-size:14px;letter-spacing:.12em;color:var(--gold)}
+  .chain,.signs{list-style:none;margin:0;padding:0 22px 16px}
+  .chain li{display:grid;grid-template-columns:32px 1fr;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .chain li b{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);color:var(--muted)}
+  .chain li.ok b{background:var(--green);color:#081016;border-color:var(--green)}
+  .chain li.warn b{background:#f06b61;color:#081016;border-color:#f06b61}
+  .chain small{display:block;color:var(--muted);font-size:11px;margin:3px 0}
+  .chain img{width:100%;max-height:36vh;object-fit:cover;border-radius:10px;border:1px solid var(--line);margin:6px 0}
+  .signs li{padding:8px 0;border-bottom:1px solid var(--line)}
+  .signs small{color:var(--muted);margin-left:8px}
   a{color:var(--gold)}
   footer{padding:0 22px 40px;color:var(--muted);font-size:12px}
 </style>
@@ -66,6 +98,11 @@ export function assetPage({ project, asset, photos, segment }) {
   <div><small>Pantă</small><b>${esc(slope)}</b></div>
   <div><small>Status</small><b>${esc(asset.status || "from_dxf")}</b></div>
 </section>
+<h2>LANȚ DE DOVEZI · LUCRĂRI ASCUNSE</h2>
+<ul class="chain">${chain}</ul>
+<h2>SEMNĂTURI</h2>
+<ul class="signs">${signs}</ul>
+<h2>ALTE FOTOGRAFII</h2>
 <section class="photos">${imgs || "<p>Nicio fotografie încă.</p>"}</section>
 <footer>
   ${map ? `<p><a href="${esc(map)}">Deschide pe hartă</a></p>` : ""}
