@@ -14,8 +14,10 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import {
+  applyAssetOverrides,
   applyElevationRows,
   buildNetworkTopology,
+  typeForCode,
   computeMargins,
   duplicateCodes,
   ensureNetworkSchema,
@@ -232,10 +234,10 @@ function persistPlanAssets(importId, projectId, assets) {
   db.prepare("DELETE FROM survey_segments WHERE import_id=?").run(importId);
   db.prepare("DELETE FROM survey_assets WHERE import_id=?").run(importId);
   const insert = db.prepare(
-    `INSERT INTO survey_assets(import_id,project_id,code,asset_type,layer,x,y,lon,lat,cover_elevation,invert_elevation,source)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO survey_assets(import_id,project_id,code,asset_type,layer,x,y,lon,lat,cover_elevation,invert_elevation,source,note)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   );
-  for (const asset of assets || []) {
+  for (const asset of applyAssetOverrides(db, projectId, assets || [])) {
     const [lon, lat] = proj4("EPSG:3844", "EPSG:4326", [asset.x, asset.y]);
     insert.run(
       importId,
@@ -250,6 +252,7 @@ function persistPlanAssets(importId, projectId, assets) {
       asset.cover ?? null,
       asset.invert ?? null,
       asset.source,
+      asset.note || null,
     );
   }
 }
@@ -267,6 +270,7 @@ function refreshDxfPlan(projectId) {
     projectId,
     importId: latest.id,
     now,
+    pipeNotes: extracted.pipeNotes,
   });
   return { ...extracted, ...network };
 }
@@ -1771,6 +1775,34 @@ app.post("/api/topo/hidden-work", (req, res, next) => {
     next(error);
   }
 });
+app.post("/api/topo/assets/:id/rename", (req, res, next) => {
+  try {
+    const asset = row("SELECT * FROM survey_assets WHERE id=?", req.params.id);
+    if (!asset) return res.sendStatus(404);
+    const code = String(req.body.code || "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+    if (!/^[A-ZĂÂÎȘȚ][A-Z0-9ĂÂÎȘȚ.\-]{0,23}$/.test(code))
+      return res.status(400).json({ error: "Indicativ invalid (ex. CP14, CM3, GS12)." });
+    const clash = row(
+      "SELECT id FROM survey_assets WHERE project_id=? AND UPPER(code)=? AND id!=?",
+      asset.project_id,
+      code,
+      asset.id,
+    );
+    if (clash)
+      return res.status(409).json({ error: `Indicativul ${code} există deja pe alt obiect.` });
+    db.prepare(
+      "INSERT INTO asset_overrides(project_id,x,y,code,asset_type,created_at) VALUES(?,?,?,?,?,?)",
+    ).run(asset.project_id, asset.x, asset.y, code, typeForCode(code), now());
+    audit("survey_asset", asset.id, "renamed", `${asset.code} → ${code}`);
+    rebuildLatestTopology(asset.project_id);
+    res.json(topoState(asset.project_id));
+  } catch (error) {
+    next(error);
+  }
+});
 app.post("/api/topo/assets/:id/status", (req, res, next) => {
   try {
     const asset = row("SELECT * FROM survey_assets WHERE id=?", req.params.id);
@@ -2222,6 +2254,7 @@ app.post("/api/topo/import", upload.single("file"), async (req, res, next) => {
             projectId,
             importId: imp.lastInsertRowid,
             now,
+            pipeNotes: parsed.dxfMeta?.pipeNotes || [],
           })
         : { segments: 0 };
     const alarms =

@@ -174,12 +174,56 @@ html.day .maplibregl-ctrl-group button {
   margin: 3px 0;
   font: 800 25px Manrope;
 }
-.pointHead button {
+.pointHead > button {
   align-self: flex-start;
   border: 0;
   background: none;
   color: var(--muted);
   font-size: 25px;
+}
+.pointHead h2 .renameButton {
+  vertical-align: middle;
+  margin-left: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.pointHead h2 .renameButton:hover {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+.renameForm {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0;
+  flex-wrap: wrap;
+}
+.renameForm input {
+  flex: 1 1 110px;
+  min-width: 0;
+  background: #081117;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font: 700 16px Manrope;
+  text-transform: uppercase;
+}
+.renameForm button {
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+}
+.renameForm button:not(.primary) {
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+}
+.segmentList button small.danger {
+  white-space: normal;
 }
 .coords {
   display: grid;

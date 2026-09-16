@@ -72,6 +72,7 @@ const layerTypes = {
   drum: { label: "Drum", color: "#d2dae1" },
   topo: { label: "Topo", color: "#a7b0ba" },
   proiectat: { label: "Alte rețele proiectate", color: "#d84cff" },
+  racord: { label: "Racorduri guri de scurgere", color: "#9ad0ff" },
 };
 const overlayTypes = {
   planificat: { label: "Tronsoane planificate", color: "#f9bb36" },
@@ -318,6 +319,8 @@ function TopoMap({
             "#ff922b",
             "pluviala",
             "#3b9dff",
+            "racord",
+            "#9ad0ff",
             "apa",
             "#21cbd3",
             "drum",
@@ -559,6 +562,8 @@ export default function Topo({
     [hiddenChecks, setHiddenChecks] = useState([false, false, false, false]),
     [brainQuestion, setBrainQuestion] = useState(""),
     [brainAnswer, setBrainAnswer] = useState(""),
+    [renaming, setRenaming] = useState(false),
+    [renameValue, setRenameValue] = useState(""),
     fileRef = useRef(null),
     profileRef = useRef(null);
   const load = () =>
@@ -1215,7 +1220,60 @@ export default function Topo({
               <div className="pointHead">
                 <div>
                   <small>{inspectedAsset.asset_type}</small>
-                  <h2>{inspectedAsset.code}</h2>
+                  {renaming ? (
+                    <form
+                      className="renameForm"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const r = await fetch(
+                          `/api/topo/assets/${inspectedAsset.id}/rename`,
+                          {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ code: renameValue }),
+                          },
+                        );
+                        const d = await r.json();
+                        if (!r.ok) return setNotice(d.error || "Redenumirea a eșuat.");
+                        setData(d);
+                        setRenaming(false);
+                        selectAsset(renameValue.trim().toUpperCase(), null);
+                        setNotice(`${inspectedAsset.code} redenumit ${renameValue.trim().toUpperCase()}. Se păstrează și la reimport.`);
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        placeholder="ex. CP14"
+                        aria-label="Indicativ nou"
+                      />
+                      <button type="submit" className="primary">
+                        Salvează
+                      </button>
+                      <button type="button" onClick={() => setRenaming(false)}>
+                        Anulează
+                      </button>
+                    </form>
+                  ) : (
+                    <h2>
+                      {inspectedAsset.code}
+                      <button
+                        className="renameButton"
+                        title="Redenumește"
+                        aria-label="Redenumește"
+                        onClick={() => {
+                          setRenameValue(
+                            inspectedAsset.code.startsWith("CĂMIN") ? "" : inspectedAsset.code,
+                          );
+                          setRenaming(true);
+                        }}
+                      >
+                        <SlidersHorizontal size={13} />
+                      </button>
+                    </h2>
+                  )}
+                  {inspectedAsset.note ? <small>{inspectedAsset.note}</small> : null}
                   <span
                     className={
                       inspectedAsset.status === "Neconform"
@@ -1289,7 +1347,40 @@ export default function Topo({
                       : "Nedeterminată"}
                   </strong>
                 </div>
-                {assetSegments.some(
+                {assetSegments.some((segment) => segment.design_slope != null) ? (
+                  <div>
+                    <span>Pantă proiectată (plan)</span>
+                    <strong>
+                      {[...new Set(
+                        assetSegments
+                          .filter((segment) => segment.design_slope != null)
+                          .map((segment) => segment.design_slope.toFixed(2) + "%"),
+                      )].join(" · ")}
+                    </strong>
+                  </div>
+                ) : null}
+                {assetSegments.some((segment) => segment.material || segment.dn) ? (
+                  <div>
+                    <span>Conductă (plan)</span>
+                    <strong>
+                      {[...new Set(
+                        assetSegments
+                          .filter((segment) => segment.material || segment.dn)
+                          .map((segment) =>
+                            [segment.material, segment.dn ? `DN${segment.dn}` : null]
+                              .filter(Boolean)
+                              .join(" "),
+                          ),
+                      )].join(" · ")}
+                    </strong>
+                  </div>
+                ) : null}
+                {assetSegments.some((segment) => /Pantă din cote/.test(segment.warning || "")) ? (
+                  <p>
+                    <TriangleAlert />{" "}
+                    {assetSegments.find((segment) => /Pantă din cote/.test(segment.warning || "")).warning}
+                  </p>
+                ) : assetSegments.some(
                   (segment) => segment.slope != null && segment.slope < 0.4,
                 ) ? (
                   <p>
@@ -1326,6 +1417,26 @@ export default function Topo({
                           : "pantă nedeterminată"}{" "}
                         · {segment.status === "executed" ? "executat" : "planificat"}
                       </small>
+                      {segment.material || segment.dn || segment.design_slope != null ? (
+                        <small>
+                          {[
+                            [segment.material, segment.dn ? `DN${segment.dn}` : null]
+                              .filter(Boolean)
+                              .join(" "),
+                            segment.design_length != null
+                              ? `L proiectat ${segment.design_length.toFixed(1)} m`
+                              : null,
+                            segment.design_slope != null
+                              ? `i proiectat ${segment.design_slope.toFixed(2)}%`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      ) : null}
+                      {segment.warning ? (
+                        <small className="danger">{segment.warning}</small>
+                      ) : null}
                     </button>
                   ))}
                 </div>

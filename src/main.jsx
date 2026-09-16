@@ -865,12 +865,7 @@ function Dashboard({ go, live, weather, reload, session }) {
         </section>
         <section className="panel activity">
           <div className="panelTitle">
-            <h2>
-              Activitate în teren
-              <small>
-                <em /> 12 oameni mobilizați
-              </small>
-            </h2>
+            <h2>Activitate în teren</h2>
             <button onClick={() => go("Site Live")}>
               Site Live <I.ArrowRight />
             </button>
@@ -882,9 +877,22 @@ function Dashboard({ go, live, weather, reload, session }) {
             <span className="pin p3">Corbii Mari</span>
           </div>
           <div className="mapStats">
-            <Stat icon={I.Users} label="echipe pe teren" value="12" />
-            <Stat icon={I.Tractor} label="utilaje active" value="7" />
-            <Stat icon={I.MapPin} label="șantiere în lucru" value="3" />
+            <Stat
+              icon={I.MapPin}
+              label="șantiere în lucru"
+              value={String(catalog(live).length || "—")}
+            />
+            <Stat
+              icon={I.ClipboardList}
+              label="jurnale azi"
+              value={String(
+                (live?.logs || []).filter(
+                  (l) =>
+                    String(l.work_date || l.created_at || "").slice(0, 10) ===
+                    new Date().toISOString().slice(0, 10),
+                ).length,
+              )}
+            />
           </div>
         </section>
       </div>

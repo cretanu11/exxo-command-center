@@ -260,8 +260,12 @@ export default function Twin({
       0.2,
       20000,
     );
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    // Telefoanele de teren mai slabe: fără antialias, umbre mai mici, DPR limitat.
+    const lowEnd =
+      (navigator.hardwareConcurrency || 8) <= 4 ||
+      (navigator.deviceMemory != null && navigator.deviceMemory <= 4);
+    const renderer = new THREE.WebGLRenderer({ antialias: !lowEnd });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, lowEnd ? 1.25 : 2));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -274,7 +278,7 @@ export default function Twin({
     scene.add(new THREE.HemisphereLight(0xdde9f5, 0x27313a, 1.15));
     const sun = new THREE.DirectionalLight(0xffe6b0, 1.3);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(lowEnd ? 1024 : 2048, lowEnd ? 1024 : 2048);
     sun.shadow.bias = -0.0008;
     scene.add(sun);
 
@@ -382,14 +386,55 @@ export default function Twin({
     const coverOf = (a) => a.cover_elevation ?? surface(a.x, a.y);
     const invertOf = (a) => a.invert_elevation ?? coverOf(a) - DEFAULT_DEPTH;
     for (const asset of usable) {
+      const gully = /gur[ăa] de scurgere/i.test(asset.asset_type || "");
+      const separator = /separator/i.test(asset.asset_type || "");
       const coverZ = coverOf(asset),
-        invertZ = Math.min(invertOf(asset), coverZ - 0.4);
+        invertZ = Math.min(
+          asset.invert_elevation ?? coverZ - (gully ? 1 : DEFAULT_DEPTH),
+          coverZ - 0.4,
+        );
       const top = toLocal(asset.x, asset.y, coverZ);
       const height = (coverZ - invertZ) * vz;
       const color = new THREE.Color(statusColor[asset.status] || 0xf9bb36);
       const group = new THREE.Group();
       group.position.set(top.x, 0, top.z);
-      const r = sizes.shaft;
+      if (gully) {
+        // Gură de scurgere: cutie mică cu grătar, nu cămin cilindric.
+        const s = sizes.shaft * 0.9;
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(s, height, s * 0.7),
+          new THREE.MeshStandardMaterial({ color: 0x74b6ff, roughness: 0.7 }),
+        );
+        box.position.y = top.y - height / 2;
+        box.castShadow = true;
+        const grate = new THREE.Mesh(
+          new THREE.BoxGeometry(s * 1.05, s * 0.08, s * 0.75),
+          new THREE.MeshStandardMaterial({
+            color: 0x2b2f33,
+            metalness: 0.6,
+            roughness: 0.5,
+          }),
+        );
+        grate.position.y = top.y + s * 0.04;
+        group.add(box, grate);
+        scene.add(group);
+        for (const m of [box, grate]) {
+          m.userData.kind = "asset";
+          m.userData.asset = asset;
+          pickables.push(m);
+        }
+        const sprite = makeLabel(asset.code, "#9ad0ff");
+        sprite.position.set(top.x, top.y + s * 0.5, top.z);
+        sprite.userData.minor = true;
+        scene.add(sprite);
+        assetGroups.set(asset.code, {
+          meshes: [box, grate],
+          sprite,
+          anchor: top.clone(),
+        });
+        continue;
+      }
+      const r = sizes.shaft * (separator ? 1.8 : 1);
       const shaft = new THREE.Mesh(
         new THREE.CylinderGeometry(r, r, height, 20),
         new THREE.MeshStandardMaterial({ color, roughness: 0.6 }),
@@ -431,13 +476,19 @@ export default function Twin({
       assetGroups.set(asset.code, { meshes, sprite, anchor: top.clone() });
     }
 
-    const jointGeo = new THREE.SphereGeometry(sizes.pipe, 10, 10);
+    // Raza reală din DN (mm), scalată cu același factor de vizibilitate.
+    const pipeRadius = (segment) =>
+      segment.dn
+        ? Math.max(0.05, (segment.dn / 2000) * (sizes.pipe / PIPE_RADIUS))
+        : sizes.pipe;
     const executedPath = [];
     for (const segment of segments) {
       const from = byId.get(segment.from_asset_id);
       const to = byId.get(segment.to_asset_id);
       if (!from || !to) continue;
       const executed = isExecuted(segment);
+      const radius = pipeRadius(segment);
+      const jointGeo = new THREE.SphereGeometry(radius, 10, 10);
       const coords = segment.geojson?.geometry?.coordinates;
       let xy =
         Array.isArray(coords) && coords.length >= 2
@@ -481,7 +532,7 @@ export default function Twin({
         const len = dir.length();
         if (len < 0.05) continue;
         const piece = new THREE.Mesh(
-          new THREE.CylinderGeometry(sizes.pipe, sizes.pipe, len, 12),
+          new THREE.CylinderGeometry(radius, radius, len, 12),
           material,
         );
         piece.position.copy(a).add(b).multiplyScalar(0.5);
@@ -621,10 +672,14 @@ export default function Twin({
     const t0 = performance.now();
     const tick = () => {
       if (stateRef.current.dead) return;
-      const close = camera.position.distanceTo(controls.target) < radius * 1.6;
+      const distance = camera.position.distanceTo(controls.target);
+      const close = distance < radius * 1.6;
+      const veryClose = distance < radius * 0.7;
       for (const [code, g] of assetGroups)
         g.sprite.visible =
-          close || code === selectedRef.current || code === hoverRef.current;
+          (g.sprite.userData.minor ? veryClose : close) ||
+          code === selectedRef.current ||
+          code === hoverRef.current;
       if (flyTo) {
         const delta = new THREE.Vector3()
           .subVectors(flyTo, controls.target)
@@ -794,12 +849,30 @@ export default function Twin({
           <strong>
             {pipeInfo.from_code} → {pipeInfo.to_code}
           </strong>
-          <span>{pipeInfo.length_m?.toFixed(1)} m</span>
+          <span>
+            {pipeInfo.length_m?.toFixed(1)} m
+            {pipeInfo.design_length != null
+              ? ` · plan ${pipeInfo.design_length.toFixed(1)} m`
+              : ""}
+          </span>
+          {pipeInfo.material || pipeInfo.dn ? (
+            <span>
+              {[pipeInfo.material, pipeInfo.dn ? `DN${pipeInfo.dn}` : null]
+                .filter(Boolean)
+                .join(" ")}
+            </span>
+          ) : null}
           <span>
             {pipeInfo.slope != null
               ? `${pipeInfo.slope.toFixed(2)}% · ${dropPer6m(pipeInfo.slope)} cm / 6 m`
               : "pantă nedeterminată"}
+            {pipeInfo.design_slope != null
+              ? ` · plan ${pipeInfo.design_slope.toFixed(2)}%`
+              : ""}
           </span>
+          {pipeInfo.warning ? (
+            <span className="danger">{pipeInfo.warning}</span>
+          ) : null}
           {pipeInfo.invert_from != null && pipeInfo.invert_to != null ? (
             <span>
               radier {pipeInfo.invert_from.toFixed(2)} →{" "}

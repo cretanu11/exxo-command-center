@@ -45,7 +45,9 @@ export default function InstallPrompt() {
     await deferred.userChoice;
     setDeferred(null);
   }
-  if (dismissed || isStandalone() || (!deferred && !showIosHelp)) return null;
+  const mobile = window.matchMedia?.("(pointer: coarse)").matches;
+  if (!mobile || dismissed || isStandalone() || (!deferred && !showIosHelp))
+    return null;
   return (
     <div className="installBanner">
       <I.Smartphone />
