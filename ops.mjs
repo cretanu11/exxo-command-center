@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS attachments(
   caption TEXT,
   lon REAL,
   lat REAL,
+  step TEXT,
+  by_name TEXT,
   created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS trench_sections(
@@ -320,6 +322,11 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
   const cols = db.prepare("PRAGMA table_info(survey_assets)").all().map((c) => c.name);
   if (!cols.includes("measured_z"))
     db.exec("ALTER TABLE survey_assets ADD COLUMN measured_z REAL");
+  const attachmentCols = db.prepare("PRAGMA table_info(attachments)").all().map((c) => c.name);
+  if (!attachmentCols.includes("step"))
+    db.exec("ALTER TABLE attachments ADD COLUMN step TEXT");
+  if (!attachmentCols.includes("by_name"))
+    db.exec("ALTER TABLE attachments ADD COLUMN by_name TEXT");
   const projectCols = db.prepare("PRAGMA table_info(site_projects)").all().map((c) => c.name);
   if (!projectCols.includes("currency"))
     db.exec("ALTER TABLE site_projects ADD COLUMN currency TEXT DEFAULT 'RON'");

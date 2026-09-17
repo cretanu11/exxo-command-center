@@ -11,7 +11,7 @@ WORKDIR /app
 COPY --from=build /app/package.json /app/package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/server.mjs /app/network.mjs /app/ops.mjs /app/publicPages.mjs ./
+COPY --from=build /app/server.mjs /app/network.mjs /app/ops.mjs /app/publicPages.mjs /app/crs.mjs ./
 RUN mkdir -p /app/work/data && chown -R node:node /app
 USER node
 EXPOSE 8787

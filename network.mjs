@@ -554,8 +554,6 @@ CREATE TABLE IF NOT EXISTS survey_profiles(
   add("daily_logs", "from_code", "TEXT");
   add("daily_logs", "to_code", "TEXT");
   add("survey_assets", "note", "TEXT");
-  add("attachments", "step", "TEXT");
-  add("attachments", "by_name", "TEXT");
   for (const column of ["measured_cover", "measured_invert", "measured_lat", "measured_lon", "measured_acc"])
     add("survey_assets", column, "REAL");
   add("survey_assets", "measured_at", "TEXT");
