@@ -1,1 +1,44 @@
-{"type":"module","scripts":{"dev":"node scripts/dev.mjs","dev:web":"vite --host 0.0.0.0","start":"node server.mjs","build":"vite build","preview":"vite preview --host 0.0.0.0","smoke":"node scripts/smoke-test.mjs","test":"node --test scripts/geo.test.mjs scripts/crs.test.mjs scripts/dxf.test.mjs scripts/voice.test.mjs"},"dependencies":{"@vitejs/plugin-react":"latest","archiver":"^8.0.0","dxf-parser":"^1.1.2","exceljs":"latest","express":"latest","fast-xml-parser":"^5.11.1","jsonwebtoken":"^9.0.3","jsqr":"^1.4.0","lucide-react":"latest","maplibre-gl":"^6.9.0","multer":"latest","pdfkit":"latest","proj4":"^2.22.0","qrcode":"^1.5.4","react":"latest","react-dom":"latest","three":"^0.186.0","vite":"latest","web-push":"^3.6.7"},"devDependencies":{"prettier":"^3.9.6"}}
+{
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "vite --host 0.0.0.0",
+    "start": "node server.mjs",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "smoke": "node scripts/smoke-test.mjs",
+    "test": "node --test scripts/geo.test.mjs scripts/crs.test.mjs scripts/dxf.test.mjs scripts/voice.test.mjs"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "latest",
+    "archiver": "^8.0.0",
+    "dxf-parser": "^1.1.2",
+    "exceljs": "latest",
+    "express": "latest",
+    "fast-xml-parser": "^5.11.1",
+    "jsonwebtoken": "^9.0.3",
+    "jsqr": "^1.4.0",
+    "lucide-react": "latest",
+    "maplibre-gl": "^6.9.0",
+    "multer": "latest",
+    "pdfkit": "latest",
+    "proj4": "^2.22.0",
+    "qrcode": "^1.5.4",
+    "react": "latest",
+    "react-dom": "latest",
+    "three": "^0.186.0",
+    "vite": "latest",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.6"
+  },
+  "overrides": {
+    "readdir-glob@3": {
+      "minimatch": "^11.0.1"
+    },
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
+  }
+}
