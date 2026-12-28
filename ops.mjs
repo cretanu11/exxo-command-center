@@ -341,11 +341,25 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
       "CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(title, body, project_id, document_id UNINDEXED)",
     );
   } catch {}
-  if (!db.prepare("SELECT username FROM crew_accounts WHERE username=?").get("balan1")) {
-    const { salt, hash } = hashPassword("balan1");
-    db.prepare(
-      "INSERT INTO crew_accounts(username,password_hash,salt,name,title,created_at) VALUES(?,?,?,?,?,?)",
-    ).run("balan1", hash, salt, "Balan", "Echipă teren", new Date().toISOString());
+  // Retire the old seeded login without storing its credentials in source.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!db.prepare("SELECT 1 FROM app_meta WHERE key='retired_seed_login_v1'").get()) {
+      const accounts = db.prepare("SELECT username, salt, password_hash FROM crew_accounts").all();
+      for (const account of accounts) {
+        const { username, salt, password_hash } = account;
+        if (!salt || !password_hash || !verifyPassword(username, salt, password_hash)) continue;
+        const replacement = hashPassword(crypto.randomBytes(32).toString("hex"));
+        db.prepare("UPDATE crew_accounts SET password_hash=?, salt=? WHERE username=?")
+          .run(replacement.hash, replacement.salt, username);
+        db.prepare("DELETE FROM sessions WHERE role='field' AND username=?").run(username);
+      }
+      db.prepare("INSERT INTO app_meta(key,value) VALUES('retired_seed_login_v1','1')").run();
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 

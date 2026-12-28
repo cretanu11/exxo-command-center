@@ -125,17 +125,27 @@ async function main() {
       zip.ok ? `${zipBuf.length} octeți` : `HTTP ${zip.status}`,
     );
 
+    const headers = { ...auth, "Content-Type": "application/json" };
+    const list = await fetch(`${BASE}/api/crew/accounts`, { headers });
+    check("fără conturi implicite", list.ok && (await list.json()).accounts.length === 0);
+    const username = "smoke-" + crypto.randomBytes(6).toString("hex");
+    const password = crypto.randomBytes(24).toString("hex");
+    const created = await fetch(`${BASE}/api/crew/accounts`, {
+      method: "POST", headers,
+      body: JSON.stringify({ username, password, name: "Smoke Test" }),
+    });
+    check("creare cont temporar", created.status === 201, `HTTP ${created.status}`);
     const fieldLogin = await fetch(`${BASE}/api/auth/field-login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "balan1", password: "balan1" }),
+      body: JSON.stringify({ username, password }),
     });
-    check("login teren cu contul seed balan1/balan1", fieldLogin.ok, `HTTP ${fieldLogin.status}`);
+    check("login teren cu cont temporar", fieldLogin.ok, `HTTP ${fieldLogin.status}`);
 
     const badLogin = await fetch(`${BASE}/api/auth/field-login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "balan1", password: "gresit" }),
+      body: JSON.stringify({ username, password: crypto.randomBytes(24).toString("hex") }),
     });
     check("login teren respinge parola greșită", badLogin.status === 401, `HTTP ${badLogin.status}`);
 
